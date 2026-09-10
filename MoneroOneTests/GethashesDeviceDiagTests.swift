@@ -50,19 +50,31 @@ final class GethashesDeviceDiagTests: XCTestCase {
         XCTAssertNotNil(wallet)
         XCTAssertEqual(MONERO_Wallet_status(wallet), 0, "wallet creation failed")
 
-        // Mirror the committed MoneroCore.connectDaemon exactly: full URL
-        // string, use_ssl=true for https (scheme-derived), no proxy,
-        // untrusted.
+        // Mirror MoneroCore's daemon init for an operator default node
+        // exactly: full URL string, use_ssl=true, no proxy, untrusted. Since
+        // wallet2 0.18.4.6 (patch 0023) use_ssl=true demands a
+        // certificate-verified connection and fails closed, verified against
+        // the roots MoneroKit bundles and hands over via MONERO_TLS_CA_FILE;
+        // without that file iOS has no CA store and every handshake is
+        // dropped with "SSL certificate is not in the allowed list".
+        let caPath = try XCTUnwrap(
+            Bundle.main.url(forResource: "MoneroKit.swift_MoneroKit", withExtension: "bundle")
+                .flatMap(Bundle.init(url:))?
+                .path(forResource: "tls-roots", ofType: "pem"),
+            "MoneroKit's tls-roots.pem resource bundle not found in the host app"
+        )
+        setenv("MONERO_TLS_CA_FILE", caPath, 1)
         let initOK = MONERO_Wallet_init(
             wallet, "https://node.monero.one:443", 0, "", "", true, false, ""
         )
         XCTAssertTrue(initOK, "daemon init failed: \(walletError(wallet))")
         MONERO_Wallet_setTrustedDaemon(wallet, false)
 
-        // WalletImpl::doRefresh silently no-ops until daemonSynced() sees a
-        // real daemon poll, so wait for the daemon height before refreshing —
-        // calling refresh() straight after init() "succeeds" without doing
-        // anything on every library version.
+        // init() opens no connection. daemonBlockChainHeight() returns 0 until
+        // WalletImpl::connected() has run once (it is what sets
+        // m_is_connected), so connect explicitly — this is the first TLS
+        // handshake — then wait for the daemon height before refreshing.
+        XCTAssertEqual(MONERO_Wallet_connected(wallet), 1, "daemon not connected: \(walletError(wallet))")
         var daemonHeight: UInt64 = 0
         for _ in 0 ..< 60 {
             daemonHeight = MONERO_Wallet_daemonBlockChainHeight(wallet)
@@ -71,12 +83,20 @@ final class GethashesDeviceDiagTests: XCTestCase {
         }
         XCTAssertGreaterThan(daemonHeight, restoreHeight, "daemon never reported a height: \(walletError(wallet))")
 
-        // Now refresh — from height 3.6M this must walk ~150K hashes via
-        // /gethashes.bin before scanning a handful of real blocks. Allow a
-        // few rounds; each must end with status 0 and the last must have
-        // advanced the wallet past its restore height.
+        // monero_c's patch 0002 gates wallet2's block-pull loop on
+        // m_refreshEnabled (default false); only startRefresh() sets it.
+        // Without it refresh() walks the hash chain (fast_refresh runs before
+        // the gate) and then returns "blocks received: 0" in a millisecond,
+        // forever. MoneroCore calls startRefresh after init; mirror that.
+        MONERO_Wallet_startRefresh(wallet)
+
+        // Now refresh — from height 3.6M this walks the whole hash chain via
+        // /gethashes.bin (~3.5K chunks of 1024, under a minute) and then
+        // scans every real block above 3.6M (~160K as of 2026-09). Each
+        // round must end with status 0 and the last must have advanced the
+        // wallet past its restore height.
         var height: UInt64 = 0
-        let deadline = Date().addingTimeInterval(180)
+        let deadline = Date().addingTimeInterval(900)
         while Date() < deadline {
             let refreshOK = MONERO_Wallet_refresh(wallet)
             let status = MONERO_Wallet_status(wallet)

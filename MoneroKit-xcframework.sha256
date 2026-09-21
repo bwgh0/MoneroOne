@@ -1,0 +1,13 @@
+# Expected SHA-256 of the wallet2 static library MoneroOne links against.
+#
+# CI fails if the binary checked out from bwgh0/MoneroKit.Swift does not match.
+# That repo is checked out by branch name, so without this a change to its
+# default branch silently alters what every build links — and a 150 MB LFS
+# binary swap is invisible in review. Changing the binary now requires a
+# deliberate, reviewed one-line diff here.
+#
+# To update after a legitimate rebuild:
+#   shasum -a 256 Monero.xcframework/ios-arm64/libMoneroCombined.a
+#
+# wallet2 0.18.4.6-24d546997, rebuilt 2026-08-29 with -miphoneos-version-min=15.0 + verified-TLS patch
+a99a5843e083fa367a4c9c1536986d0ab2915a9bffa075f3ffc50573d767755f  Monero.xcframework/ios-arm64/libMoneroCombined.a

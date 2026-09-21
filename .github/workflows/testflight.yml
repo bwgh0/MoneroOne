@@ -31,6 +31,13 @@ jobs:
           # `ld: unknown file type in libMoneroCombined.a`.
           lfs: true
 
+      - name: Verify wallet2 binary against pinned hash
+        # MoneroKit.Swift is checked out by branch with no protection, so the
+        # 217 MB LFS binary it carries is otherwise invisible to review. This
+        # pins it to the reviewed one-liner in MoneroKit-xcframework.sha256.
+        run: |
+          (cd MoneroKit.Swift && shasum -a 256 -c <(grep -v '^#' "$GITHUB_WORKSPACE/MoneroKit-xcframework.sha256"))
+
       - name: Fix MoneroKit path for CI
         run: |
           sed -i '' 's|\.\./MoneroKit\.Swift|MoneroKit.Swift|g' MoneroOne.xcodeproj/project.pbxproj

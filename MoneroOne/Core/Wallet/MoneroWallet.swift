@@ -222,7 +222,7 @@ class MoneroWallet: ObservableObject {
             : "https://node.monero.one:443"
         let savedURL = UserDefaults.standard.string(forKey: urlKey) ?? defaultURL
         guard let url = URL(string: savedURL) ?? URL(string: defaultURL) else {
-            return MoneroKit.Node(url: URL(string: "https://node.monero.one:443")!, isTrusted: false)
+            return MoneroKit.Node(url: URL(string: "https://node.monero.one:443")!, isTrusted: false, requireVerifiedTLS: true)
         }
 
         let creds = NodeCredentialStore.load(isTestnet: isTestnet)
@@ -235,8 +235,19 @@ class MoneroWallet: ObservableObject {
             isTrusted: false,
             login: login,
             password: password,
-            proxy: proxy
+            proxy: proxy,
+            requireVerifiedTLS: Self.requiresVerifiedTLS(url)
         )
+    }
+
+    /// Certificate verification is demanded only for the operator-run default
+    /// nodes: their Let's Encrypt chain is known to verify against the roots
+    /// MoneroKit bundles, and a verification failure there means something is
+    /// wrong, not a config quirk. Custom nodes (self-signed, plain http,
+    /// .onion) keep wallet2's autodetect behavior.
+    private static func requiresVerifiedTLS(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        return host == "node.monero.one" || host.hasSuffix(".node.monero.one")
     }
 
     #if DEBUG

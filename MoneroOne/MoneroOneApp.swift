@@ -71,6 +71,12 @@ struct MoneroOneApp: App {
         NodeCredentialStore.migrateFromUserDefaultsIfNeeded()
         NodeManager.migrateCustomNodeLogins()
 
+        // A saved Tor proxy from before built-in Tor turns the Tor switch on.
+        // Then built-in tor starts when the switch is on. Until tor is
+        // ready, no connection is made.
+        TorNetwork.migrateLegacySetting()
+        BuiltInTor.shared.sync()
+
         // Register background task for price checking
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: Self.priceCheckTaskId,
@@ -192,6 +198,8 @@ struct MoneroOneApp: App {
             if backgroundTime != nil {
                 DiagnosticLog.shared.log("App: active")
             }
+            // Starts tor again if it exited while the app was away.
+            BuiltInTor.shared.sync()
             // A chart left open across a long background is stale; the live
             // tip would draw one long straight segment out to "now".
             if walletManager.hasWallet {
@@ -264,6 +272,13 @@ struct MoneroOneApp: App {
 
         // Perform price check
         Task {
+            // With Tor on, the check waits for tor inside the task's time,
+            // and skips this run when tor is not ready. It never goes direct.
+            guard await BuiltInTor.shared.waitUntilReady(timeout: .seconds(20)) else {
+                DiagnosticLog.shared.log("Price check: skipped, tor not ready")
+                task.setTaskCompleted(success: false)
+                return
+            }
             let priceService = await PriceService()
             let alertService = await PriceAlertService()
 

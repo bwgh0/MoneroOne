@@ -153,22 +153,24 @@ final class TorNetworkTests: XCTestCase {
         return proxy
     }
 
-    /// Sets the saved Tor setting for one test, and puts the old one back after.
+    /// Sets the Tor route for one test, and puts the old one back after.
+    /// Nil or empty is Tor off. A `host:port` is Tor on, with built-in tor
+    /// ready at that proxy. Anything else is Tor on, with tor not ready.
     private func setTorSetting(_ value: String?) {
-        let key = TorNetwork.proxyKey
+        let key = TorNetwork.enabledKey
         let saved = UserDefaults.standard.object(forKey: key)
+        let savedLive = TorNetwork.liveProxy
         addTeardownBlock {
             if let saved {
                 UserDefaults.standard.set(saved, forKey: key)
             } else {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            TorNetwork.setLiveProxy(savedLive)
         }
-        if let value {
-            UserDefaults.standard.set(value, forKey: key)
-        } else {
-            UserDefaults.standard.removeObject(forKey: key)
-        }
+        let text = (value ?? "").trimmingCharacters(in: .whitespaces)
+        UserDefaults.standard.set(!text.isEmpty, forKey: key)
+        TorNetwork.setLiveProxy(text.isEmpty ? nil : TorNetwork.parseProxy(text))
     }
 
     // MARK: Route

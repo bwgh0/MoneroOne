@@ -3,20 +3,29 @@ import Network
 
 // MARK: - Route
 
-/// The one route for every connection the app makes. The Tor setting is a
-/// SOCKS proxy `host:port` saved under `proxyAddress`, empty when Tor is off.
+/// The one route for every connection the app makes. The Tor switch is
+/// `torEnabled` in UserDefaults. With it on, the app runs tor itself
+/// (`BuiltInTor`), and each connection goes through tor's SOCKS port as
+/// SOCKS5, so tor resolves the host names and the device never looks one
+/// up. Until tor has bootstrapped, nothing connects: the route is blocked.
+/// There is no direct fallback. With Tor off, connections go direct.
 ///
-/// With Tor on, each connection goes through that proxy as SOCKS5 and the
-/// proxy resolves the host names, so the device never looks one up. There
-/// is no direct fallback: when the proxy is down, the connection fails, and
-/// when the setting fails to parse, nothing connects. With Tor off,
-/// connections go direct, as before.
-///
-/// wallet2 reads the same setting through `MoneroKit.Node.proxy` and
-/// connects with SOCKS4a, which also sends the host name to the proxy.
+/// wallet2 reads the same route through `MoneroKit.Node.proxy` and
+/// connects with SOCKS4a, which also sends the host name to tor. A route
+/// that waits for tor gives wallet2 a proxy that fails to parse, and wallet2
+/// then connects nowhere.
 enum TorNetwork {
-    /// The UserDefaults key of the Tor setting.
-    static let proxyKey = "proxyAddress"
+    /// The UserDefaults key of the Tor switch.
+    static let enabledKey = "torEnabled"
+    /// The key of the Tor setting before built-in Tor: a SOCKS proxy
+    /// `host:port`, empty when Tor was off. Read once, for the migration.
+    static let legacyProxyKey = "proxyAddress"
+    /// The proxy text while Tor is on and tor is not ready. It fails to
+    /// parse, so the route is blocked.
+    static let notReadyProxyText = "tor-not-ready"
+    /// Posted after a change that can change the route: any UserDefaults
+    /// change, and built-in tor becoming ready or stopping.
+    static let routeInputsDidChange = Notification.Name("one.monero.tor.routeInputsDidChange")
 
     struct Proxy: Equatable, Sendable {
         let host: String
@@ -26,23 +35,24 @@ enum TorNetwork {
     enum Route: Equatable, Sendable {
         case direct
         case tor(Proxy)
-        /// Tor is on, but the proxy setting fails to parse: no connection.
+        /// Tor is on, but tor is not ready: no connection.
         case blocked
 
         var isTor: Bool { self != .direct }
     }
 
     enum RouteError: Error, Equatable {
-        /// Tor is on and the proxy setting fails to parse.
+        /// Tor is on and tor is not ready, so there is no proxy to use.
         case proxyInvalid
         /// Tor is on and the target is a local address, which
         /// Network.framework reaches past the proxy.
         case localTarget
-        /// The Tor setting changed while the request ran.
+        /// The route changed while the request ran.
         case routeChanged
     }
 
-    /// The route for a saved Tor setting.
+    /// The route for a proxy text: empty is direct, `host:port` is Tor,
+    /// anything else is blocked.
     static func route(for proxyText: String?) -> Route {
         let text = (proxyText ?? "").trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return .direct }
@@ -50,10 +60,74 @@ enum TorNetwork {
         return .tor(proxy)
     }
 
-    /// The route for the saved Tor setting. UserDefaults loads at once, so a
-    /// request never starts before the setting is known.
+    /// The proxy text for the Tor switch and tor's SOCKS proxy: empty with
+    /// Tor off, `notReadyProxyText` until tor is ready, then `host:port`.
+    static func proxyText(enabled: Bool, live: Proxy?) -> String {
+        guard enabled else { return "" }
+        guard let live else { return notReadyProxyText }
+        let host = live.host.contains(":") ? "[\(live.host)]" : live.host
+        return "\(host):\(live.port.rawValue)"
+    }
+
+    /// The route for the Tor switch and tor's SOCKS proxy.
+    static func route(enabled: Bool, live: Proxy?) -> Route {
+        route(for: proxyText(enabled: enabled, live: live))
+    }
+
+    static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: enabledKey)
+    }
+
+    /// The proxy text every connection uses now. wallet2 gets this text.
+    static func proxyText(_ defaults: UserDefaults = .standard) -> String {
+        proxyText(enabled: isEnabled(defaults), live: liveProxy)
+    }
+
+    /// The route for the Tor switch now. UserDefaults loads at once, so a
+    /// request never starts before the switch is known.
     static func currentRoute(_ defaults: UserDefaults = .standard) -> Route {
-        route(for: defaults.string(forKey: proxyKey))
+        route(for: proxyText(defaults))
+    }
+
+    /// Moves the Tor setting from before built-in Tor: a saved proxy (Tor
+    /// on) turns the switch on, and no proxy leaves it off. Runs once: a
+    /// saved switch is never changed. The old setting stays as it is, so an
+    /// older build still finds it. True when it saved the switch.
+    @discardableResult
+    static func migrateLegacySetting(_ defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: enabledKey) == nil else { return false }
+        let legacy = (defaults.string(forKey: legacyProxyKey) ?? "").trimmingCharacters(in: .whitespaces)
+        defaults.set(!legacy.isEmpty, forKey: enabledKey)
+        return true
+    }
+
+    // MARK: Built-in tor's proxy
+
+    private static let live = LiveProxy()
+
+    /// Built-in tor's SOCKS proxy once tor has bootstrapped, else nil.
+    /// Only in memory, so a new launch never finds the port of an old one.
+    static var liveProxy: Proxy? { live.value }
+
+    /// Set by `BuiltInTor` when tor is ready (the proxy) and when it stops
+    /// or dies (nil). A change posts `routeInputsDidChange`.
+    static func setLiveProxy(_ proxy: Proxy?) {
+        if live.set(proxy) {
+            NotificationCenter.default.post(name: routeInputsDidChange, object: nil)
+        }
+    }
+
+    private final class LiveProxy: @unchecked Sendable {
+        private let lock = NSLock()
+        private var proxy: Proxy?
+        var value: Proxy? { lock.withLock { proxy } }
+        /// True when the value changed.
+        func set(_ new: Proxy?) -> Bool {
+            lock.withLock {
+                defer { proxy = new }
+                return proxy != new
+            }
+        }
     }
 
     /// `host:port`, split at the last `:`. A bracketed IPv6 host loses its
@@ -114,15 +188,30 @@ enum TorNetwork {
         route.isTor && NodeLoginProbe.isNonPublicAddress(host)
     }
 
+    /// Calls `block` after each change that can change the route. Pass the
+    /// token to `NotificationCenter.default.removeObserver(_:)` when done.
+    static func observeRouteInputs(_ block: @escaping @Sendable () -> Void) -> NSObjectProtocol {
+        _ = defaultsForwarder
+        return NotificationCenter.default.addObserver(forName: routeInputsDidChange,
+                                                      object: nil, queue: nil) { _ in block() }
+    }
+
+    /// Posts `routeInputsDidChange` after each UserDefaults change.
+    private static let defaultsForwarder: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+    ) { _ in
+        NotificationCenter.default.post(name: routeInputsDidChange, object: nil)
+    }
+
     /// Calls `handler` once the route that `current` gives differs from
-    /// `route`. It checks after each UserDefaults change. Pass the token to
-    /// `NotificationCenter.default.removeObserver(_:)` when done.
+    /// `route`. It checks after each change of the Tor switch or of tor's
+    /// state. Pass the token to `NotificationCenter.default.removeObserver(_:)`
+    /// when done.
     static func onRouteChange(from route: Route,
                               current: @escaping @Sendable () -> Route = { TorNetwork.currentRoute() },
                               _ handler: @escaping @Sendable () -> Void) -> NSObjectProtocol {
         let fired = FiredOnce()
-        return NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
-                                                      object: nil, queue: nil) { _ in
+        return observeRouteInputs {
             if current() != route, fired.fire() { handler() }
         }
     }
@@ -142,7 +231,7 @@ enum TorNetwork {
 
 // MARK: - Session
 
-/// A URLSession that follows the Tor setting. Each request reads the route
+/// A URLSession that follows the Tor route. Each request reads the route
 /// first. A route change invalidates the session of the old route and
 /// cancels its requests, so no direct session outlives a switch to Tor, and
 /// a response that arrives after a route change is dropped.
@@ -164,8 +253,7 @@ final class TorURLSession: @unchecked Sendable {
         makeConfiguration = configuration
         self.delegate = delegate
         routeProvider = route
-        observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
-                                                          object: nil, queue: nil) { [weak self] _ in
+        observer = TorNetwork.observeRouteInputs { [weak self] in
             self?.dropSessionIfRouteChanged()
         }
     }

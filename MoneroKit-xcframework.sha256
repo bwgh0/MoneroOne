@@ -9,8 +9,8 @@
 # To update after a legitimate rebuild:
 #   shasum -a 256 Monero.xcframework/ios-arm64*/libMoneroCombined.a
 #
-# wallet2 v0.18.5 release 4 (5fafe14d8), built 2026-10-28 from monero_c_build wallet2-0.18.5.4
+# wallet2 v0.18.5 release 4 (9e1eafd93), built 2026-10-28 from monero_c_build wallet2-0.18.5.4
 # with -miphoneos-version-min=15.0 + verified-TLS patch + boost pthread ABI defines
-# (monero_c_build 2a82710); the simulator slice is the same tree.
-dbac849849eb6fc5433d59e6005f708ef3c17cf87e474ab2e2f2537a49ec4fef  Monero.xcframework/ios-arm64/libMoneroCombined.a
-4d00a4c9b4cbb9f671c5aedbab141fc06e095902322132ea29ee78bcbe7cce2a  Monero.xcframework/ios-arm64-simulator/libMoneroCombined.a
+# + patch 0024 (Wallet::abortDaemonRequests); the simulator slice is the same tree.
+a4f655f5be85b4a7f8a644b52959379db52be69a04d883e0a317a5ed53ccb78e  Monero.xcframework/ios-arm64/libMoneroCombined.a
+522651db5d41fe9eb778b1897654b8f68d52da5edd974976fd1ec1e7be77479a  Monero.xcframework/ios-arm64-simulator/libMoneroCombined.a

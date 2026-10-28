@@ -113,6 +113,64 @@ final class GethashesDeviceDiagTests: XCTestCase {
         MONERO_WalletManager_closeWallet(wm, wallet, false)
     }
 
+    /// DIAGNOSTIC: which use_ssl / CA-file combination reaches each https
+    /// default node. Simulator or device; set MONEROONE_TLS_DIAG=1 (from
+    /// xcodebuild: TEST_RUNNER_MONEROONE_TLS_DIAG=1; needs network, ~1 min).
+    ///
+    /// It pins the reason MoneroKit verifies TLS only for requireVerifiedTLS
+    /// nodes: autodetect (use_ssl=false) reaches every https default node,
+    /// verification against the bundled roots reaches node.monero.one but
+    /// drops the self-signed Hashvault and Seth for Privacy nodes, and
+    /// use_ssl=true without MONERO_TLS_CA_FILE fails (iOS has no CA store
+    /// OpenSSL can read). Prints one line per case.
+    func testTLSModeMatrixAgainstDefaultNodes() throws {
+        guard ProcessInfo.processInfo.environment["MONEROONE_TLS_DIAG"] == "1" else {
+            throw XCTSkip("TLS diagnostic: set MONEROONE_TLS_DIAG=1 to run it (needs network).")
+        }
+        let caPath = try XCTUnwrap(
+            Bundle.main.url(forResource: "MoneroKit.swift_MoneroKit", withExtension: "bundle")
+                .flatMap(Bundle.init(url:))?
+                .path(forResource: "tls-roots", ofType: "pem"),
+            "MoneroKit's tls-roots.pem resource bundle not found in the host app"
+        )
+        let wm = MONERO_WalletManagerFactory_getWalletManager()
+        let spendKeyHex = "4fe2e8fa6ad56846a4b70b5cf85a8a5ff310d8eb5daaf5b11af9591d79fc0a02"
+        let cases: [(url: String, ssl: Bool, ca: Bool, reaches: Bool)] = [
+            ("https://node.monero.one:443", false, false, true),
+            ("https://node.monero.one:443", true, false, false),
+            ("https://node.monero.one:443", true, true, true),
+            ("https://nodes.hashvault.pro:18081", false, false, true),
+            ("https://nodes.hashvault.pro:18081", true, true, false),
+            ("https://node.sethforprivacy.com:18089", false, false, true),
+            ("https://node.sethforprivacy.com:18089", true, true, false),
+        ]
+        for c in cases {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("TLSDiag-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let wallet = MONERO_WalletManager_createDeterministicWalletFromSpendKey(
+                wm, dir.appendingPathComponent("diag").path, "pw", "English", 0, 3_700_000, spendKeyHex, 1
+            )
+            if c.ca { setenv("MONERO_TLS_CA_FILE", caPath, 1) } else { unsetenv("MONERO_TLS_CA_FILE") }
+            let start = Date()
+            let initOK = MONERO_Wallet_init(wallet, c.url, 0, "", "", c.ssl, false, "")
+            MONERO_Wallet_setTrustedDaemon(wallet, false)
+            let connected = MONERO_Wallet_connected(wallet)
+            var height: UInt64 = 0
+            for _ in 0 ..< 15 {
+                height = MONERO_Wallet_daemonBlockChainHeight(wallet)
+                if height > 0 { break }
+                Thread.sleep(forTimeInterval: 1)
+            }
+            let secs = String(format: "%.1f", Date().timeIntervalSince(start))
+            let line = "\(c.url) ssl=\(c.ssl) ca=\(c.ca): init=\(initOK) connected=\(connected) height=\(height) \(secs)s err='\(walletError(wallet))'"
+            print("[TLSDiag] \(line)")
+            XCTAssertEqual(height > 0, c.reaches, line)
+            MONERO_WalletManager_closeWallet(wm, wallet, false)
+        }
+        unsetenv("MONERO_TLS_CA_FILE")
+    }
+
     private func walletError(_ wallet: UnsafeMutableRawPointer?) -> String {
         guard let wallet else { return "nil wallet" }
         guard let cstr = MONERO_Wallet_errorString(wallet) else { return "" }

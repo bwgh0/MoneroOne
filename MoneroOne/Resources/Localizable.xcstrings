@@ -56343,96 +56343,96 @@
         }
       }
     },
-    "Monero One runs Tor itself. Wallet sync, prices and name lookups go through it." : {
+    "Monero One runs Tor itself." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One führt Tor selbst aus. Wallet-Sync, Preise und Namensabfragen laufen darüber."
+            "value" : "Monero One startet Tor selbst."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One ejecuta Tor por sí mismo. La sincronización de la cartera, los precios y las búsquedas de nombres pasan por él."
+            "value" : "Monero One ejecuta Tor por sí mismo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One exécute Tor lui-même. La synchronisation du portefeuille, les prix et les recherches de noms passent par lui."
+            "value" : "Monero One exécute Tor lui-même."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One esegue Tor da sé. La sincronizzazione del portafoglio, i prezzi e le ricerche dei nomi passano da Tor."
+            "value" : "Monero One esegue Tor da sé."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One は Tor を自ら実行します。ウォレットの同期、価格、名前の検索は Tor を経由します。"
+            "value" : "Monero OneがTorを自ら実行します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One이 Tor를 직접 실행합니다. 지갑 동기화, 가격, 이름 조회가 Tor를 거칩니다."
+            "value" : "Monero One이 Tor를 직접 실행합니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One draait Tor zelf. De synchronisatie van je portemonnee, prijzen en naamopzoekingen lopen erdoorheen."
+            "value" : "Monero One draait Tor zelf."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One sam uruchamia Tor. Synchronizacja portfela, ceny i wyszukiwanie nazw idą przez niego."
+            "value" : "Monero One samo uruchamia Tor."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Monero One executa o próprio Tor. A sincronização da carteira, os preços e as buscas de nomes passam por ele."
+            "value" : "O Monero One executa o Tor por conta própria."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One rulează Tor singur. Sincronizarea portofelului, prețurile și căutările de nume trec prin el."
+            "value" : "Monero One rulează Tor singur."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One сам запускает Tor. Синхронизация кошелька, цены и поиск имён идут через него."
+            "value" : "Monero One сам запускает Tor."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One, Tor'u kendisi çalıştırır. Cüzdan eşzamanlama, fiyatlar ve ad aramaları Tor üzerinden geçer."
+            "value" : "Monero One, Tor’u kendisi çalıştırır."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One сам запускає Tor. Синхронізація гаманця, ціни та пошук імен ідуть через нього."
+            "value" : "Monero One сам запускає Tor."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One 自行运行 Tor。钱包同步、价格和名称查询都会通过 Tor。"
+            "value" : "Monero One 自行运行 Tor。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monero One 自行執行 Tor。錢包同步、價格和名稱查詢都會經過 Tor。"
+            "value" : "Monero One 自行執行 Tor。"
           }
         }
       }
@@ -112762,6 +112762,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "錢包尚未就緒。請等待同步完成。"
+          }
+        }
+      }
+    },
+    "Wallet sync, prices and name lookups go through Tor." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wallet-Sync, Preise und Namensabfragen laufen über Tor."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sincronización de la cartera, los precios y las búsquedas de nombres pasan por Tor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La synchronisation du portefeuille, les prix et les recherches de noms passent par Tor."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sincronizzazione del portafoglio, i prezzi e le ricerche dei nomi passano da Tor."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォレットの同期、価格、名前の検索はTorを経由します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지갑 동기화, 가격, 이름 조회가 Tor를 거칩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De synchronisatie van je portemonnee, prijzen en naamopzoekingen lopen via Tor."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronizacja portfela, ceny i wyszukiwanie nazw idą przez sieć Tor."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A sincronização da carteira, os preços e as buscas de nomes passam pelo Tor."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizarea portofelului, prețurile și căutările de nume trec prin Tor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Синхронизация кошелька, цены и поиск имён идут через Tor."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cüzdan eşzamanlama, fiyatlar ve ad aramaları Tor üzerinden geçer."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Синхронізація гаманця, ціни та пошук імен ідуть через Tor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "钱包同步、价格和名称查询都会经过 Tor。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錢包同步、價格和名稱查詢都會經過 Tor。"
           }
         }
       }

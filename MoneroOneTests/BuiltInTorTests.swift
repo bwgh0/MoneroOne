@@ -129,7 +129,7 @@ final class BuiltInTorTests: XCTestCase {
         XCTAssertEqual(route, .blocked)
     }
 
-    func testTorExitFailsClosedAndSyncStartsItAgain() async {
+    func testTorExitFailsClosedUntilTheNextLaunch() async {
         let tor = makeTor()
         tor.setEnabled(true)
         engines[0].send(.ready(Self.proxy(53_721)))
@@ -139,13 +139,49 @@ final class BuiltInTorTests: XCTestCase {
         engines[0].send(.exited(1))
         await deliverEvents()
         XCTAssertEqual(tor.status, .failed)
+        XCTAssertTrue(tor.exitedForThisLaunch)
         XCTAssertNil(TorNetwork.liveProxy)
         XCTAssertEqual(route, .blocked, "No direct fallback")
 
-        // The foreground check starts tor again.
+        // The foreground check never runs tor a second time in this process.
         tor.sync()
+        XCTAssertEqual(engines.count, 1)
+        XCTAssertEqual(tor.status, .failed)
+        XCTAssertEqual(route, .blocked)
+        let ready = await tor.waitUntilReady(timeout: .seconds(5))
+        XCTAssertFalse(ready, "Background work skips its run")
+        XCTAssertEqual(engines.count, 1)
+
+        // Off goes direct, as the user chose. On again stays failed.
+        tor.setEnabled(false)
+        XCTAssertEqual(tor.status, .off)
+        XCTAssertEqual(route, .direct)
+        tor.setEnabled(true)
+        XCTAssertEqual(engines.count, 1)
+        XCTAssertEqual(tor.status, .failed)
+        XCTAssertEqual(route, .blocked)
+
+        // The next launch (a new BuiltInTor) starts tor again.
+        let nextLaunch = makeTor()
+        nextLaunch.sync()
         XCTAssertEqual(engines.count, 2)
-        XCTAssertEqual(tor.status, .connecting(progress: 0))
+        XCTAssertEqual(nextLaunch.status, .connecting(progress: 0))
+    }
+
+    func testBootstrapThatEndsInAnExitFailsClosed() async {
+        let tor = makeTor()
+        tor.setEnabled(true)
+        engines[0].send(.bootstrap(TorBootstrap(progress: 10, tag: "conn_done", isWarning: false)))
+        engines[0].send(.exited(1))
+        await deliverEvents()
+        XCTAssertEqual(tor.status, .failed)
+        XCTAssertNil(TorNetwork.liveProxy)
+        XCTAssertEqual(route, .blocked)
+        // A late event of the dead tor changes nothing.
+        engines[0].send(.ready(Self.proxy(53_725)))
+        await deliverEvents()
+        XCTAssertEqual(tor.status, .failed)
+        XCTAssertNil(TorNetwork.liveProxy)
     }
 
     func testFailureShowsAfterTheTimeoutAndTorKeepsTrying() async throws {

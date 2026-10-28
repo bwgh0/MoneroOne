@@ -52,6 +52,9 @@ struct NodeSettingsView: View {
                 Toggle(isOn: $torEnabled) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Use Tor")
+                        Text("Wallet sync, prices and name lookups go through Tor.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                         if torEnabled, let status = torStatusText {
                             HStack(spacing: 4) {
                                 Circle()
@@ -69,7 +72,7 @@ struct NodeSettingsView: View {
             } header: {
                 Text("Tor")
             } footer: {
-                Text("Monero One runs Tor itself. Wallet sync, prices and name lookups go through it.")
+                Text("Monero One runs Tor itself.")
             }
         }
         .navigationTitle(nodeManager.isTestnet ? "Remote Node (Testnet)" : "Remote Node")

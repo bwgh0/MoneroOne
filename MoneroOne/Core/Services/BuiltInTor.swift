@@ -306,7 +306,10 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
     private var epoch = 0
     private var askedForListener = false
 
-    /// Only one tor can run in a process.
+    /// Only one tor can run in a process, and only once: after
+    /// `tor_run_main` returns, tor's freed state makes a second run unsafe.
+    /// So this stays true after tor exits, and tor starts again only at the
+    /// next launch.
     private static let processLock = NSLock()
     private static var processHasTor = false
 
@@ -346,9 +349,9 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
 
         let thread = Thread {
             let code = tor_run_main(run.configuration)
-            // Tor reads its arguments until it returns.
+            // Tor reads its arguments until it returns. processHasTor stays
+            // true: tor never runs twice in a process.
             run.free()
-            Self.processLock.withLock { Self.processHasTor = false }
             handler(.exited(code))
         }
         thread.name = "one.monero.tor"
@@ -463,6 +466,9 @@ final class BuiltInTor: ObservableObject {
 
     /// The tor of this process, from its start until it dies.
     private var engine: TorEngine?
+    /// Tor ran and exited. It cannot run again in this process, so the
+    /// status stays failed (fail closed) until the next launch.
+    private(set) var exitedForThisLaunch = false
     private var networkOn = false
     /// Changes at each start and at each network change, so a late event
     /// or timer of an earlier one is dropped.
@@ -497,8 +503,9 @@ final class BuiltInTor: ObservableObject {
         sync()
     }
 
-    /// Starts or stops tor to match the switch. It starts a tor that died
-    /// again. Call it at launch and when the app comes to the foreground.
+    /// Starts or stops tor to match the switch. A tor that died stays dead
+    /// until the next launch. Call it at launch and when the app comes to
+    /// the foreground.
     func sync() {
         if isEnabled { start() } else { stop() }
     }
@@ -524,6 +531,15 @@ final class BuiltInTor: ObservableObject {
 
     private func start() {
         guard !networkOn else { return }
+        if exitedForThisLaunch {
+            // Never call tor_run_main twice in a process. Fail closed.
+            networkOn = true
+            TorNetwork.setLiveProxy(nil)
+            status = .failed
+            DiagnosticLog.shared.log("Tor: tor exited earlier, no node connects until the next launch")
+            resumeWaiters(with: false)
+            return
+        }
         if let engine {
             beginConnecting()
             engine.setNetwork(enabled: true)
@@ -624,6 +640,7 @@ final class BuiltInTor: ObservableObject {
 
     private func died(code: Int32) {
         engine = nil
+        exitedForThisLaunch = true
         failTask?.cancel()
         failTask = nil
         TorNetwork.setLiveProxy(nil)
@@ -631,7 +648,7 @@ final class BuiltInTor: ObservableObject {
             networkOn = false
             status = .failed
         }
-        DiagnosticLog.shared.log("Tor: tor exited (\(code)), no node connects until it runs again")
+        DiagnosticLog.shared.log("Tor: tor exited (\(code)), no node connects until the next launch")
         resumeWaiters(with: false)
     }
 

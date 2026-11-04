@@ -198,7 +198,10 @@ struct MoneroOneApp: App {
             if backgroundTime != nil {
                 DiagnosticLog.shared.log("App: active")
             }
-            // Starts tor again if it exited while the app was away.
+            // Starts tor when the switch is on and tor did not start yet
+            // (for example no data folder at launch). A tor that exited
+            // is not started again: it stays failed, and no node connects
+            // until the next launch.
             BuiltInTor.shared.sync()
             // A chart left open across a long background is stale; the live
             // tip would draw one long straight segment out to "now".

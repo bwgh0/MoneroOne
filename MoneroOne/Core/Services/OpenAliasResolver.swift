@@ -485,8 +485,9 @@ struct OpenAliasResolver {
 
     typealias Proxy = TorNetwork.Proxy
 
-    /// The Tor setting: a SOCKS proxy `host:port`, empty when Tor is off.
-    var proxyAddress: () -> String? = { UserDefaults.standard.string(forKey: "proxyAddress") }
+    /// The Tor route as text: built-in tor's `host:port`, empty when Tor is
+    /// off, or a text that fails to parse until tor is ready.
+    var proxyAddress: () -> String? = { TorNetwork.proxyText() }
     var makeTransport: (URLSessionConfiguration) -> DohTransport = { URLSessionDohTransport(configuration: $0) }
     var kitLookup: @Sendable (_ name: String, _ port: UInt16, _ timeoutMs: Int32) -> String = { name, port, timeoutMs in
         Kit.lookupOpenAliasTXT(name: name, forwarderPort: port, timeoutMs: timeoutMs)

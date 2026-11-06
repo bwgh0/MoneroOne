@@ -346,6 +346,16 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
         currentTrustedLocationName = trustedLocationsManager.checkAndWarnIfNeeded()
 
         Task {
+            // 0. With Tor on, a background run waits for tor inside the
+            // wake's time and skips the run when tor is not ready, so it
+            // never goes direct. In the foreground, the wallet waits for
+            // tor itself and restarts when tor is ready.
+            if inBackground, !(await BuiltInTor.shared.waitUntilReady(timeout: .seconds(20))) {
+                DiagnosticLog.shared.log("Trusted Locations: sync skipped (\(reason)), tor not ready")
+                isSyncing = false
+                return
+            }
+
             // 1. Start the Live Activity, or take the running one as it is
             if #available(iOS 16.2, *), isEnabled {
                 await SyncActivityManager.shared.startActivity(locationName: currentTrustedLocationName, isUntrusted: outsideZone)

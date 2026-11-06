@@ -3,12 +3,10 @@ import SwiftUI
 struct NodeSettingsView: View {
     @EnvironmentObject var walletManager: WalletManager
     @StateObject private var nodeManager = NodeManager()
+    @ObservedObject private var tor = BuiltInTor.shared
     @State private var showAddNode = false
-    @State private var showAddProxy = false
     @State private var editingNode: MoneroNode? = nil
-    @State private var editingProxy: ProxyEntry? = nil
-    @State private var torEnabled: Bool = false
-    @State private var showTorWarning = false
+    @State private var torEnabled = TorNetwork.isEnabled()
 
     var body: some View {
         List {
@@ -49,61 +47,49 @@ struct NodeSettingsView: View {
                 Text(nodeManager.isTestnet ? "Testnet Nodes" : "Nodes")
             }
 
-            // MARK: - Tor Proxy Section
+            // MARK: - Tor Section
             Section {
-                Toggle(isOn: torToggleBinding) {
-                    Text("Use Tor Proxy")
-                }
-
-                if torEnabled {
-                    ForEach(NodeManager.defaultProxies) { proxy in
-                        proxyRow(proxy: proxy)
-                    }
-
-                    ForEach(nodeManager.customProxies) { proxy in
-                        customProxyRow(proxy: proxy)
-                    }
-                    .onDelete(perform: deleteCustomProxy)
-
-                    Button {
-                        showAddProxy = true
-                    } label: {
-                        HStack {
-                            Image(systemName: "plus.circle.fill")
-                                .foregroundColor(.brand)
-                            Text("Add Proxy")
+                Toggle(isOn: $torEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Use Tor")
+                        Text("Wallet sync, prices and name lookups go through Tor.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        if torEnabled, let status = torStatusText {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(torStatusColor)
+                                    .frame(width: 8, height: 8)
+                                Text(status)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .monospacedDigit()
+                                    .contentTransition(.numericText())
+                            }
                         }
                     }
                 }
             } header: {
-                Text("Tor Proxy")
+                Text("Tor")
             } footer: {
-                Text("Requires Orbot or a local Tor daemon")
+                Text("Monero One runs Tor itself.")
             }
         }
         .navigationTitle(nodeManager.isTestnet ? "Remote Node (Testnet)" : "Remote Node")
         .navigationBarTitleDisplayMode(.inline)
         .animation(.easeInOut(duration: 0.2), value: torEnabled)
+        .animation(.easeInOut(duration: 0.2), value: tor.status)
         .refreshable {
             await nodeManager.refreshStats()
         }
         .task {
             await nodeManager.refreshStats()
         }
-        .onAppear {
-            torEnabled = !nodeManager.proxyAddress.isEmpty
-        }
         .onChange(of: torEnabled) { _, enabled in
             handleTorToggle(enabled)
         }
         .onReceive(nodeManager.autoSelectedNode) { node in
             walletManager.setNode(url: node.url, isTrusted: node.isTrusted, login: node.login, password: node.password)
-        }
-        .alert("Tor Proxy Required", isPresented: $showTorWarning) {
-            Button("Cancel", role: .cancel) {}
-            Button("Turn On") { torEnabled = true }
-        } message: {
-            Text("Monero One has no built-in Tor. Without Orbot or another Tor app running, no node will connect.")
         }
         .sheet(isPresented: $showAddNode) {
             AddCustomNodeView(takenURLs: nodeManager.listedURLs()) { name, url, login, password in
@@ -133,27 +119,6 @@ struct NodeSettingsView: View {
                     Task {
                         await nodeManager.refreshStats()
                     }
-                }
-            }
-        }
-        .sheet(isPresented: $showAddProxy) {
-            AddCustomProxyView { name, address in
-                nodeManager.addCustomProxy(name: name, address: address)
-                Task {
-                    await nodeManager.checkProxyReachability(for: address)
-                }
-            }
-        }
-        .sheet(item: $editingProxy) { proxy in
-            EditCustomProxyView(proxy: proxy) { name, address in
-                let oldAddress = proxy.address
-                nodeManager.updateCustomProxy(oldAddress: oldAddress, name: name, address: address)
-                if nodeManager.selectedProxyAddress == oldAddress {
-                    nodeManager.selectProxy(ProxyEntry(name: name, address: address))
-                    walletManager.setProxy(address)
-                }
-                Task {
-                    await nodeManager.checkProxyReachability(for: address)
                 }
             }
         }
@@ -231,7 +196,7 @@ struct NodeSettingsView: View {
                     if isOnion {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(torEnabled ? selectedProxyStatusColor : Color.gray)
+                                .fill(torEnabled ? torStatusColor : Color.gray)
                                 .frame(width: 8, height: 8)
                             Text(torEnabled ? "Tor" : "Requires Tor")
                                 .font(.caption2)
@@ -313,68 +278,23 @@ struct NodeSettingsView: View {
         }
     }
 
-    private var selectedProxyStatusColor: Color {
-        reachabilityColor(nodeManager.selectedProxyReachable)
-    }
-
-    private func proxyReachabilityColor(for address: String) -> Color {
-        reachabilityColor(nodeManager.proxyReachability[address])
-    }
-
-    private func reachabilityColor(_ reachable: Bool?) -> Color {
-        switch reachable {
-        case .none: return .gray
-        case .some(true): return .green
-        case .some(false): return .red
+    /// The line under the Tor switch. None while Tor is off.
+    private var torStatusText: LocalizedStringKey? {
+        switch tor.status {
+        case .off: return nil
+        case .connecting(let progress): return "Connecting to Tor… \(progress)%"
+        case .connected: return "Connected to Tor"
+        case .failed: return "Tor could not connect. No node will connect until it does."
         }
     }
 
-    private func customProxyRow(proxy: ProxyEntry) -> some View {
-        HStack {
-            proxyRow(proxy: proxy)
-            Button {
-                editingProxy = proxy
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .padding(8)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func proxyRow(proxy: ProxyEntry) -> some View {
-        let isSelected = nodeManager.selectedProxyAddress == proxy.address
-
-        return Button {
-            nodeManager.selectProxy(proxy)
-            walletManager.setProxy(proxy.address)
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(proxy.name)
-                        .foregroundColor(.primary)
-                    Text(proxy.address)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(proxyReachabilityColor(for: proxy.address))
-                            .frame(width: 8, height: 8)
-                        Text("SOCKS5")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                }
-
-                Spacer()
-
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.brand)
-                }
-            }
+    /// Pending is brand, ready green, failed red, off gray.
+    private var torStatusColor: Color {
+        switch tor.status {
+        case .off: return .gray
+        case .connecting: return .brand
+        case .connected: return .green
+        case .failed: return .red
         }
     }
 
@@ -391,51 +311,18 @@ struct NodeSettingsView: View {
         walletManager.setNode(url: node.url, isTrusted: node.isTrusted, login: node.login, password: node.password)
     }
 
-    /// Turning Tor on goes through the warning first; turning it off is
-    /// immediate. The app ships no Tor of its own, so without Orbot or a
-    /// similar proxy app running, every node connection fails once this is on.
-    private var torToggleBinding: Binding<Bool> {
-        Binding(
-            get: { torEnabled },
-            set: { wantsOn in
-                if wantsOn && !torEnabled {
-                    showTorWarning = true
-                } else {
-                    torEnabled = wantsOn
-                }
-            }
-        )
-    }
-
+    /// Tor on starts built-in tor. Until tor is ready, no node connects.
+    /// Tor off stops it. On an .onion node, the clearnet fallback is saved
+    /// first, so the one restart on the route change opens the fallback
+    /// and never looks up an .onion name directly.
     private func handleTorToggle(_ enabled: Bool) {
-        if enabled {
-            // Apply selected proxy (or default) — do NOT disable auto-select or force .onion node
-            let proxy = nodeManager.allProxies.first { $0.address == nodeManager.selectedProxyAddress }
-                ?? nodeManager.allProxies.first
-            if let proxy = proxy {
-                nodeManager.selectProxy(proxy)
-                walletManager.setProxy(proxy.address)
-            }
-            Task {
-                await nodeManager.checkAllProxyReachability()
-            }
-        } else {
-            nodeManager.setProxy("")
-            nodeManager.proxyReachability.removeAll()
-            // Save proxy to UserDefaults without restarting — the setNode()
-            // call below (if needed) will pick up the cleared proxy and do
-            // a single wallet restart instead of two.
-            walletManager.saveProxy("")
-            // Fall back to clearnet node if currently on .onion
-            if nodeManager.selectedNode.url.contains(".onion") {
-                if let fallback = nodeManager.currentDefaultNodes.first {
-                    selectNode(fallback) // single restart via setNode()
-                }
-            } else {
-                // Not on .onion — still need one restart to drop the proxy
-                walletManager.setProxy("")
-            }
+        guard enabled != tor.isEnabled else { return }
+        if !enabled, nodeManager.selectedNode.url.contains(".onion"),
+           let fallback = nodeManager.currentDefaultNodes.first {
+            nodeManager.selectNode(fallback)
+            walletManager.saveNode(url: fallback.url, login: fallback.login, password: fallback.password)
         }
+        tor.setEnabled(enabled)
     }
 
     private func deleteCustomClearnetNode(at offsets: IndexSet) {
@@ -450,14 +337,6 @@ struct NodeSettingsView: View {
         for index in offsets {
             nodeManager.removeCustomNode(nodes[index])
         }
-    }
-
-    private func deleteCustomProxy(at offsets: IndexSet) {
-        let proxies = nodeManager.customProxies
-        for index in offsets {
-            nodeManager.removeCustomProxy(proxies[index])
-        }
-        walletManager.setProxy(nodeManager.proxyAddress)
     }
 
 }
@@ -631,115 +510,6 @@ struct EditCustomNodeView: View {
                 login = node.login ?? ""
                 password = node.password ?? ""
                 showAuth = node.hasCredentials
-            }
-        }
-        .presentationDetents([.medium])
-    }
-}
-
-// MARK: - Edit Custom Proxy Sheet
-
-struct EditCustomProxyView: View {
-    @Environment(\.dismiss) private var dismiss
-    let proxy: ProxyEntry
-    var onSave: (String, String) -> Void
-
-    @State private var name: String = ""
-    @State private var address: String = ""
-
-    private var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty &&
-        !address.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $name)
-                        .textInputAutocapitalization(.words)
-                    TextField("127.0.0.1:9050", text: $address)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Proxy Details")
-                }
-            }
-            .navigationTitle("Edit Proxy")
-            .navigationBarTitleDisplayMode(.inline)
-            .horizontalBarsOnDuo()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        onSave(
-                            name.trimmingCharacters(in: .whitespaces),
-                            address.trimmingCharacters(in: .whitespaces)
-                        )
-                        dismiss()
-                    }
-                    .disabled(!isValid)
-                    .fontWeight(.semibold)
-                }
-            }
-            .onAppear {
-                name = proxy.name
-                address = proxy.address
-            }
-        }
-        .presentationDetents([.medium])
-    }
-}
-
-// MARK: - Add Custom Proxy Sheet
-
-struct AddCustomProxyView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var address = ""
-
-    var onAdd: (String, String) -> Void
-
-    private var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty &&
-        !address.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $name)
-                        .textInputAutocapitalization(.words)
-                    TextField("127.0.0.1:9050", text: $address)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Proxy Details")
-                }
-            }
-            .navigationTitle("Add Proxy")
-            .navigationBarTitleDisplayMode(.inline)
-            .horizontalBarsOnDuo()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        onAdd(
-                            name.trimmingCharacters(in: .whitespaces),
-                            address.trimmingCharacters(in: .whitespaces)
-                        )
-                        dismiss()
-                    }
-                    .disabled(!isValid)
-                    .fontWeight(.semibold)
-                }
             }
         }
         .presentationDetents([.medium])

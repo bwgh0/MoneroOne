@@ -51,6 +51,10 @@ class MoneroWallet: ObservableObject {
     private var kit: MoneroKit.Kit?
     /// The node the kit connects to, with the login and the proxy it uses.
     private var node: MoneroKit.Node?
+
+    /// The proxy the kit connects through, as `TorNetwork.proxyText()` gave
+    /// it when the wallet started. Nil before the wallet starts.
+    var proxyText: String? { node?.proxy }
     private let coinRate: Decimal = 1_000_000_000_000 // pow(10, 12) piconero to XMR
     private let reachabilityManager = ReachabilityManager()
 
@@ -227,8 +231,10 @@ class MoneroWallet: ObservableObject {
             ? (Self.testnetNodes.first?.url ?? "http://testnet.xmr-tw.org:28081")
             : "https://node.monero.one:443"
         let savedURL = UserDefaults.standard.string(forKey: urlKey) ?? defaultURL
-        // The Tor setting goes on every node, the fallback too.
-        let proxy = UserDefaults.standard.string(forKey: TorNetwork.proxyKey)
+        // The Tor route goes on every node, the fallback too. Until built-in
+        // tor is ready, this proxy fails to parse, and wallet2 connects
+        // nowhere.
+        let proxy = TorNetwork.proxyText()
         guard let url = URL(string: savedURL) ?? URL(string: defaultURL) else {
             return MoneroKit.Node(url: URL(string: "https://node.monero.one:443")!, isTrusted: false, proxy: proxy)
         }

@@ -15,7 +15,7 @@ private struct SavedNodeSettings {
         "selectedNodeURL", "selectedTestnetNodeURL",
         "customNodes", "customTestnetNodes",
         "autoSelectNode", "autoSelectTestnetNode",
-        "proxyAddress", "selectedProxyAddress", "customProxies",
+        "torEnabled",
         "nodeCredsMigratedToKeychain",
     ]
 
@@ -2011,16 +2011,20 @@ final class NodeLoginProbeTests: XCTestCase {
     /// back after the test. Auto-select stays off, so no test switches nodes.
     private func isolateNodeSettings() {
         let saved = SavedNodeSettings()
-        addTeardownBlock { saved.restore() }
-        ["customNodes", "selectedNodeURL", "isTestnet", "proxyAddress"].forEach {
+        let savedLive = TorNetwork.liveProxy
+        addTeardownBlock {
+            saved.restore()
+            TorNetwork.setLiveProxy(savedLive)
+        }
+        ["customNodes", "selectedNodeURL", "isTestnet", "torEnabled"].forEach {
             UserDefaults.standard.removeObject(forKey: $0)
         }
+        TorNetwork.setLiveProxy(nil)
         UserDefaults.standard.set(false, forKey: "autoSelectNode")
     }
 
-    /// Turning Tor on in settings writes only the wallet's proxy setting, so
-    /// the manager's `proxyAddress` is still empty. The row check must use
-    /// the wallet's setting and never connect around the proxy.
+    /// The row check uses the wallet's proxy, built-in tor's SOCKS port,
+    /// and never connects around it.
     @MainActor
     func testNodeRowCheckGoesThroughTheWalletProxy() async throws {
         isolateNodeSettings()
@@ -2036,14 +2040,33 @@ final class NodeLoginProbeTests: XCTestCase {
         XCTAssertTrue(rejectedDirectly)
         XCTAssertEqual(node.connectionCount, 1)
 
-        UserDefaults.standard.set("localhost:\(proxy.port)", forKey: "proxyAddress")
-        XCTAssertEqual(manager.proxyAddress, "")
+        UserDefaults.standard.set(true, forKey: TorNetwork.enabledKey)
+        TorNetwork.setLiveProxy(TorNetwork.parseProxy("localhost:\(proxy.port)"))
+        XCTAssertEqual(NodeManager.walletProxy, "localhost:\(proxy.port)")
 
         let rejectedThroughProxy = await manager.loginRejected(at: url, timeout: 5)
 
         XCTAssertFalse(rejectedThroughProxy, "The proxy cannot reach the node, so the check has no answer")
         XCTAssertEqual(node.connectionCount, 1, "The check never connects around the proxy")
         XCTAssertEqual(Set(proxy.states.compactMap { $0["port"] }), [String(node.port)])
+    }
+
+    /// With Tor on and tor not ready, the row check connects nowhere: no
+    /// direct connection while tor bootstraps.
+    @MainActor
+    func testNodeRowCheckWaitsForTor() async throws {
+        isolateNodeSettings()
+        let node = try await start(Self.monerod(login: "kc", password: "right"))
+        let url = "http://localhost:\(node.port)"
+        let manager = NodeManager(keychain: FakeNodeKeychain().keychain)
+        manager.addCustomNode(name: "Lab", url: url, login: "kc", password: "wrong")
+
+        UserDefaults.standard.set(true, forKey: TorNetwork.enabledKey)
+        XCTAssertEqual(NodeManager.walletProxy, TorNetwork.notReadyProxyText)
+
+        let rejected = await manager.loginRejected(at: url, timeout: 5)
+        XCTAssertFalse(rejected, "No answer before tor is ready")
+        XCTAssertEqual(node.connectionCount, 0, "Nothing connects directly")
     }
 
     @MainActor

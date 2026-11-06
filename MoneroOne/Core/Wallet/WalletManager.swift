@@ -1442,7 +1442,17 @@ class WalletManager: ObservableObject {
     /// `HardwareSessionSheet` (sibling app target) can read the running
     /// wallet for blob export during sidecar swaps. Setters stay
     /// privileged to this type.
-    internal private(set) var moneroWallet: MoneroWallet?
+    internal private(set) var moneroWallet: MoneroWallet? {
+        didSet {
+            // A wallet that opened while the Tor route changed restarts on
+            // the new route.
+            if moneroWallet != nil {
+                Task { @MainActor [weak self] in self?.restartIfTorRouteChanged() }
+            }
+        }
+    }
+    /// Watches the Tor route; see `restartIfTorRouteChanged`.
+    private var torRouteObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
     private var currentSeed: [String]?
     /// Cached PIN for the active session. Internal so the hardware
@@ -1469,6 +1479,46 @@ class WalletManager: ObservableObject {
         checkForExistingWallet()
         refreshWalletsNeedingRestore()
         cleanOrphanedWalletCaches()
+        observeTorRoute()
+    }
+
+    // MARK: - Tor route
+
+    /// Restarts the running wallet after each Tor route change: the Tor
+    /// switch, built-in tor becoming ready, and tor stopping. So the wallet
+    /// never keeps a connection of the old route.
+    private func observeTorRoute() {
+        let seen = SeenProxyText(TorNetwork.proxyText())
+        torRouteObserver = TorNetwork.observeRouteInputs { [weak self] in
+            // Most changes are other UserDefaults writes: only a new route
+            // goes to the main actor.
+            guard seen.update(TorNetwork.proxyText()) else { return }
+            Task { @MainActor in self?.restartIfTorRouteChanged() }
+        }
+    }
+
+    /// Restarts the wallet when it connects with another proxy than the
+    /// Tor route gives now. Internal for tests.
+    func restartIfTorRouteChanged() {
+        guard let used = moneroWallet?.proxyText else { return }
+        let now = TorNetwork.proxyText()
+        guard used != now else { return }
+        let state = now.isEmpty ? "Tor off" : (now == TorNetwork.notReadyProxyText ? "tor not ready" : "tor ready")
+        DiagnosticLog.shared.log("Tor route changed (\(state)), restarting the wallet")
+        restartForNodeChange()
+    }
+
+    private final class SeenProxyText: @unchecked Sendable {
+        private let lock = NSLock()
+        private var text: String
+        init(_ text: String) { self.text = text }
+        /// True when `new` differs from the last text.
+        func update(_ new: String) -> Bool {
+            lock.withLock {
+                defer { text = new }
+                return text != new
+            }
+        }
     }
 
     // MARK: - Wallets needing restore
@@ -3587,27 +3637,17 @@ class WalletManager: ObservableObject {
     /// Set node URL and restart wallet to use new node immediately
     @discardableResult
     func setNode(url: String, isTrusted: Bool = false, login: String? = nil, password: String? = nil) -> Bool {
-        UserDefaults.standard.set(url, forKey: isTestnet ? "selectedTestnetNodeURL" : "selectedNodeURL")
-        NodeCredentialStore.save(login: login, password: password, isTestnet: isTestnet)
-
+        saveNode(url: url, login: login, password: password)
         restartForNodeChange()
         return true
     }
 
-    // MARK: - Proxy Management
-
-    /// Set SOCKS proxy address and restart wallet to apply
-    func setProxy(_ address: String) {
-        saveProxy(address)
-
-        restartForNodeChange()
-    }
-
-    /// Save proxy address to UserDefaults without restarting the wallet.
-    /// Use this when a subsequent setNode() call will trigger the restart.
-    func saveProxy(_ address: String) {
-        let trimmed = address.trimmingCharacters(in: .whitespaces)
-        UserDefaults.standard.set(trimmed, forKey: "proxyAddress")
+    /// Saves the node and its login without a restart. For a change that
+    /// restarts the wallet next anyway: Tor going off restarts it on the
+    /// Tor route change.
+    func saveNode(url: String, login: String? = nil, password: String? = nil) {
+        UserDefaults.standard.set(url, forKey: isTestnet ? "selectedTestnetNodeURL" : "selectedNodeURL")
+        NodeCredentialStore.save(login: login, password: password, isTestnet: isTestnet)
     }
 
     // MARK: - Wallet Restart

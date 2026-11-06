@@ -77,6 +77,17 @@ final class SeedEntryModel {
 
     var isValid: Bool { validWords != nil }
 
+    /// The list words of an encrypted Polyseed. They open a wallet only
+    /// with the passphrase (`SeedPassphraseDerivation.restore`).
+    var encryptedPolyseedWords: [String]? {
+        if case .passphrase(let phrase) = outcome { return phrase.words }
+        return nil
+    }
+
+    /// The list words of a phrase that can open a wallet: valid, or an
+    /// encrypted Polyseed with its passphrase.
+    var phraseWords: [String]? { validWords ?? encryptedPolyseedWords }
+
     var hasText: Bool {
         words.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -336,8 +347,8 @@ final class SeedEntryModel {
             return SeedEntryStatus(text: String(localized: "Valid seed phrase"), tone: .success, detail: detail)
         case .passphrase:
             return SeedEntryStatus(
-                text: String(localized: "This Polyseed uses a passphrase. Monero One does not support Polyseed passphrases yet."),
-                tone: .error
+                text: String(localized: "This Polyseed uses a passphrase. Enter it below."),
+                tone: .neutral
             )
         case .invalid:
             return SeedEntryStatus(

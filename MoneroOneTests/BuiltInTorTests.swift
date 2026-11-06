@@ -373,6 +373,122 @@ final class BuiltInTorTests: XCTestCase {
         XCTAssertFalse(messages[0].isEvent)
     }
 
+    // MARK: Ready needs a circuit
+
+    func testCircuitEstablishedParse() {
+        XCTAssertTrue(TorControl.circuitEstablished(from: "status/circuit-established=1"))
+        XCTAssertFalse(TorControl.circuitEstablished(from: "status/circuit-established=0"))
+        XCTAssertFalse(TorControl.circuitEstablished(from: "OK"))
+    }
+
+    /// Tor's bootstrap stays at 100 after its network was off: Ready waits
+    /// for circuit-established, which tor clears at off.
+    func testReadyWaitsForACircuitAfterNetworkOffAndOn() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .seconds(60))
+        engine.attach(control: control) { events.append($0) }
+        control.circuit = true
+        engine.askBootstrapPhase()
+        try await waitUntil { events.readyCount == 1 }
+        XCTAssertEqual(events.all.last, .ready(Self.proxy(45678)))
+
+        engine.setNetwork(enabled: false)
+        control.circuit = false
+        engine.setNetwork(enabled: true)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(events.readyCount, 1, "No Ready on bootstrap 100 alone")
+        XCTAssertGreaterThan(control.count("GETINFO status/circuit-established"), 3, "It keeps checking")
+        XCTAssertEqual(control.commands.filter { $0.hasPrefix("SETCONF") },
+                       ["SETCONF DisableNetwork=1", "SETCONF DisableNetwork=0"], "No nudge before nudgeAfter")
+
+        control.circuit = true
+        try await waitUntil { events.readyCount == 2 }
+        XCTAssertEqual(events.all.last, .ready(Self.proxy(45678)))
+        let checks = control.count("GETINFO status/circuit-established")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(control.count("GETINFO status/circuit-established"), checks, "Checks stop at Ready")
+    }
+
+    /// With no circuit after nudgeAfter, tor's network goes off and on once
+    /// more, then again after each further nudgeAfter.
+    func testNoCircuitTurnsTheNetworkOffAndOnAgain() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .milliseconds(300))
+        let on = ContinuousClock.now
+        engine.attach(control: control) { events.append($0) }
+        engine.askBootstrapPhase()
+        try await waitUntil { control.count("SETCONF DisableNetwork=1") == 1 }
+        XCTAssertGreaterThanOrEqual(on.duration(to: .now), .milliseconds(300), "Not before nudgeAfter")
+        try await waitUntil { control.count("SETCONF DisableNetwork=0") == 1 }
+        XCTAssertEqual(Array(control.commands.filter { $0.hasPrefix("SETCONF") }),
+                       ["SETCONF DisableNetwork=1", "SETCONF DisableNetwork=0"])
+        XCTAssertEqual(events.readyCount, 0)
+
+        try await waitUntil { control.count("SETCONF DisableNetwork=1") == 2 }
+        XCTAssertGreaterThanOrEqual(on.duration(to: .now), .milliseconds(600), "The next one after another nudgeAfter")
+
+        control.circuit = true
+        try await waitUntil { events.readyCount == 1 }
+        let nudges = control.count("SETCONF DisableNetwork=1")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(control.count("SETCONF DisableNetwork=1"), nudges, "No nudge after Ready")
+    }
+
+    /// A reply to a question asked before a network change is dropped.
+    func testRepliesFromBeforeANetworkChangeAreDropped() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .seconds(60))
+        engine.attach(control: control) { events.append($0) }
+        control.circuit = true
+
+        // A bootstrap 100 asked before off.
+        control.hold = true
+        engine.askBootstrapPhase()
+        engine.setNetwork(enabled: false)
+        control.hold = false
+        control.releaseHeld()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(events.all.isEmpty, "\(events.all)")
+        XCTAssertEqual(control.count("GETINFO status/circuit-established"), 0)
+
+        // A circuit asked before off.
+        engine.setNetwork(enabled: true)
+        try await waitUntil { events.readyCount == 1 }
+        engine.setNetwork(enabled: false)
+        control.circuit = false
+        engine.setNetwork(enabled: true)
+        try await waitUntil { control.count("GETINFO status/circuit-established") > 3 }
+        control.hold = true
+        try await waitUntil { control.heldCount > 0 }
+        control.circuit = true
+        engine.setNetwork(enabled: false)
+        control.hold = false
+        control.releaseHeld()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(events.readyCount, 1, "No Ready from a circuit reply of the last epoch")
+
+        // A listener asked before off.
+        control.holdListener = true
+        engine.setNetwork(enabled: true)
+        try await waitUntil { control.heldCount > 0 }
+        engine.setNetwork(enabled: false)
+        control.holdListener = false
+        control.releaseHeld()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(events.readyCount, 1, "No Ready from a listener reply of the last epoch")
+    }
+
+    private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("Timed out") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     // MARK: The linked tor
 
     /// Runs the real tor of this process: it takes the command line,
@@ -402,17 +518,61 @@ final class BuiltInTorTests: XCTestCase {
 
         XCTAssertFalse(EmbeddedTorEngine().start(arguments: arguments) { _ in }, "One tor per process")
 
-        engine.setNetwork(enabled: false)
-        let before = events.all.count
-        engine.setNetwork(enabled: true)
-        // After network on, tor answers with its bootstrap status again.
-        let deadline = ContinuousClock.now + .seconds(20)
-        while events.all.count == before, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
+        // The first bootstrap. Without a network tor cannot get there: skip
+        // the rest, but turn tor's network off first.
+        let firstStart = ContinuousClock.now
+        guard try await waitForReady(events, after: 0, timeout: .seconds(90)) else {
+            engine.setNetwork(enabled: false)
+            throw XCTSkip("Tor did not bootstrap in 90 s: no network?")
         }
-        XCTAssertGreaterThan(events.all.count, before)
+        let firstReady = firstStart.duration(to: .now)
+        let firstCircuit = await circuitEstablished(engine)
+        XCTAssertTrue(firstCircuit, "Ready at the first start comes with a circuit")
+
+        // Off and on: tor's bootstrap stays at 100, but its circuit is gone.
+        engine.setNetwork(enabled: false)
+        try await Task.sleep(for: .milliseconds(500))
+        let offCircuit = await circuitEstablished(engine)
+        XCTAssertFalse(offCircuit, "Tor drops its circuit when its network goes off")
+        let before = events.all.count
+        let on = ContinuousClock.now
+        engine.setNetwork(enabled: true)
+        let readyAgain = try await waitForReady(events, after: before, timeout: .seconds(90))
+        let readyAfter = on.duration(to: .now)
+        let readyCircuit = await circuitEstablished(engine)
+        XCTAssertTrue(readyAgain, "Ready after network on")
+        XCTAssertTrue(readyCircuit, "Ready after network on comes only with a new circuit")
+        // When the circuit came, for the log.
+        var circuitAfter = readyCircuit ? readyAfter : nil
+        let circuitDeadline = ContinuousClock.now + .seconds(60)
+        while circuitAfter == nil, ContinuousClock.now < circuitDeadline {
+            try await Task.sleep(for: .milliseconds(100))
+            if await circuitEstablished(engine) { circuitAfter = on.duration(to: .now) }
+        }
+        print("BuiltInTorTests: first ready \(firstReady) (circuit \(firstCircuit)); off circuit \(offCircuit); after on: ready \(readyAfter) (circuit \(readyCircuit)), circuit \(circuitAfter.map { "\($0)" } ?? "none in 60 s")")
+
         engine.setNetwork(enabled: false)
         XCTAssertFalse(events.all.contains { if case .exited = $0 { true } else { false } })
+    }
+
+    /// Waits for a `.ready` event at or after index `after` of the log.
+    private func waitForReady(_ events: EventLog, after: Int, timeout: Duration) async throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if events.all.dropFirst(after).contains(where: { if case .ready = $0 { true } else { false } }) {
+                return true
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
+    private func circuitEstablished(_ engine: EmbeddedTorEngine) async -> Bool {
+        await withCheckedContinuation { continuation in
+            engine.getInfo("status/circuit-established") { line in
+                continuation.resume(returning: line == "status/circuit-established=1")
+            }
+        }
     }
 }
 
@@ -420,5 +580,65 @@ private final class EventLog: @unchecked Sendable {
     private let lock = NSLock()
     private var events: [TorEngineEvent] = []
     var all: [TorEngineEvent] { lock.withLock { events } }
+    var readyCount: Int { all.filter { if case .ready = $0 { true } else { false } }.count }
     func append(_ event: TorEngineEvent) { lock.withLock { events.append(event) } }
+}
+
+/// A control port that answers as tor does: bootstrap 100, the circuit
+/// the test sets, and a SOCKS listener. `hold` keeps the replies until
+/// `releaseHeld`; `holdListener` keeps only the listener reply.
+private final class FakeTorControl: TorControlChannel, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent: [String] = []
+    private var held: [(TorControlMessage, ReplyHandler)] = []
+    private var _circuit = false
+    private var _hold = false
+    private var _holdListener = false
+
+    var circuit: Bool {
+        get { lock.withLock { _circuit } }
+        set { lock.withLock { _circuit = newValue } }
+    }
+    var hold: Bool {
+        get { lock.withLock { _hold } }
+        set { lock.withLock { _hold = newValue } }
+    }
+    var holdListener: Bool {
+        get { lock.withLock { _holdListener } }
+        set { lock.withLock { _holdListener = newValue } }
+    }
+    var commands: [String] { lock.withLock { sent } }
+    var heldCount: Int { lock.withLock { held.count } }
+    func count(_ command: String) -> Int { commands.filter { $0 == command }.count }
+
+    func send(_ command: String, reply: @escaping ReplyHandler) {
+        let answer: TorControlMessage? = lock.withLock {
+            sent.append(command)
+            let message: TorControlMessage
+            switch command {
+            case "GETINFO status/bootstrap-phase":
+                message = TorControlMessage(code: 250, lines: [#"status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY="Done""#, "OK"])
+            case "GETINFO status/circuit-established":
+                message = TorControlMessage(code: 250, lines: ["status/circuit-established=\(_circuit ? 1 : 0)", "OK"])
+            case "GETINFO net/listeners/socks":
+                message = TorControlMessage(code: 250, lines: [#"net/listeners/socks="127.0.0.1:45678""#, "OK"])
+            default:
+                message = TorControlMessage(code: 250, lines: ["OK"])
+            }
+            if _hold || (_holdListener && command == "GETINFO net/listeners/socks") {
+                held.append((message, reply))
+                return nil
+            }
+            return message
+        }
+        if let answer { reply(answer) }
+    }
+
+    func releaseHeld() {
+        let all = lock.withLock { () -> [(TorControlMessage, ReplyHandler)] in
+            defer { held = [] }
+            return held
+        }
+        all.forEach { $0.1($0.0) }
+    }
 }

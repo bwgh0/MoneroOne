@@ -239,6 +239,14 @@ struct RestoreWalletView: View {
             .onChange(of: seedEntry.encryptedPolyseedWords != nil) { _, encrypted in
                 if encrypted { usePassphrase = true }
             }
+            // The switch reveals the field below the fold, behind the
+            // pinned Continue: bring it into view.
+            .onChange(of: usePassphrase) { _, isOn in
+                guard isOn else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(Self.passphraseID, anchor: .bottom)
+                }
+            }
             // The status line sits under the grid: bring it up when it has
             // news. Clear goes back to the top.
             .onChange(of: seedEntry.scrollRequest) { _, request in

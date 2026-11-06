@@ -1,4 +1,6 @@
 import XCTest
+import MoneroKit
+import HsToolKit
 @testable import MoneroOne
 
 /// The 16-word Polyseed decoder against external/polyseed/tests/tests.c.
@@ -237,5 +239,113 @@ final class PolyseedCodecTests: XCTestCase {
         XCTAssertEqual(PolyseedCodec.birthdayDecode(0), 1_635_768_000)
         XCTAssertEqual(PolyseedCodec.birthdayDecode(1), 1_638_397_746)
         XCTAssertEqual(PolyseedCodec.birthdayDecode(1023), 1_635_768_000 + 1023 * 2_629_746)
+    }
+}
+
+/// F1 (wallet2 v0.18.5): a Polyseed opened with no restore height gets its
+/// scan start from `MoneroWallet.polyseedRestoreHeight`, not from wallet2's
+/// estimate, which puts every birthday before 2022-06-30 at block 2634408.
+final class PolyseedRestoreHeightTests: XCTestCase {
+
+    /// wallet2 v0.18.5 start for any Polyseed born before 2022-06-30:
+    /// v16 fork height 2689608 - 33600 - one month (21600).
+    static let libraryFloor: UInt64 = 2_634_408
+    static let fixedNow = PolyseedRestoreHeightTests.utc(2026, 11, 1)
+
+    static func utc(_ y: Int, _ m: Int, _ d: Int) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar.date(from: DateComponents(year: y, month: m, day: d))!
+    }
+
+    private var english: PolyseedWordlist {
+        SeedWordlists.polyseed[SeedWordlists.polyseedOrder.firstIndex(of: "English")!]
+    }
+
+    /// en1's secret with another birthday, as 16 English words.
+    private func en1Words(birthday: UInt) throws -> [String] {
+        guard case .ok(_, _, var data) = PolyseedCodec.decode(PolyseedCodecTests.phraseEn1) else {
+            throw XCTSkip("en1 does not decode")
+        }
+        data.birthday = birthday
+        return PolyseedCodec.encode(data).map { english.words[$0] }
+    }
+
+    private func expected(birthday: Date) -> UInt64 {
+        let atBirthday = RestoreHeight.getHeight(date: birthday)
+        let withMargin = RestoreHeight.getHeight(date: birthday.addingTimeInterval(-30 * 86_400))
+        return UInt64(max(0, min(withMargin, atBirthday)))
+    }
+
+    func testMappingIsTheTableHeightOfTheBirthdayMinusOneMonth() throws {
+        var previous: UInt64 = 0
+        for step: UInt in 0...70 {
+            let words = try en1Words(birthday: step)
+            let birthday = Date(timeIntervalSince1970: TimeInterval(PolyseedCodec.birthdayDecode(step)))
+            let height = try XCTUnwrap(MoneroWallet.polyseedRestoreHeight(seed: words, now: Self.fixedNow), "step \(step)")
+            XCTAssertEqual(height, expected(birthday: min(birthday, Self.fixedNow)), "step \(step)")
+            XCTAssertLessThanOrEqual(height, UInt64(RestoreHeight.getHeight(date: birthday)), "step \(step): later than the birthday")
+            XCTAssertGreaterThan(height, 2_400_000, "step \(step)")
+            XCTAssertGreaterThanOrEqual(height, previous, "step \(step): not monotonic")
+            previous = height
+        }
+    }
+
+    func testBirthdayAfterNowIsClampedToNow() throws {
+        let words = try en1Words(birthday: 1023)
+        let height = try XCTUnwrap(MoneroWallet.polyseedRestoreHeight(seed: words, now: Self.fixedNow))
+        XCTAssertEqual(height, expected(birthday: Self.fixedNow))
+    }
+
+    func testNotAPolyseedGivesNil() throws {
+        XCTAssertNil(MoneroWallet.polyseedRestoreHeight(seed: Array(repeating: "abandon", count: 23) + ["art"]))
+        XCTAssertNil(MoneroWallet.polyseedRestoreHeight(seed: PolyseedCodecTests.phraseEn3.split(separator: " ").map(String.init)))
+        var en1 = PolyseedCodecTests.phraseEn1.split(separator: " ").map(String.init)
+        en1.swapAt(0, 1)
+        XCTAssertNil(MoneroWallet.polyseedRestoreHeight(seed: en1), "bad checksum")
+    }
+
+    /// Goldens: en1 (born 2021-12-01, before the fork time) and en1's secret
+    /// born 2023-04-01 (step 17, after it). The kit restores each at the height
+    /// the function gives, and en1 starts before the library's 2634408.
+    func testGoldensRestoreAtTheExpectedHeights() async throws {
+        let en1 = PolyseedCodecTests.phraseEn1.split(separator: " ").map(String.init)
+        let en1Height = try XCTUnwrap(MoneroWallet.polyseedRestoreHeight(seed: en1, now: Self.fixedNow))
+        XCTAssertEqual(en1Height, 2_481_935)
+        XCTAssertLessThan(en1Height, Self.libraryFloor)
+
+        let late = try en1Words(birthday: 17)
+        let lateHeight = try XCTUnwrap(MoneroWallet.polyseedRestoreHeight(seed: late, now: Self.fixedNow))
+        XCTAssertEqual(lateHeight, 2_832_118)
+
+        for (words, height) in [(en1, en1Height), (late, lateHeight)] {
+            let refresh = try await restoredRefreshHeight(words, restoreHeight: height)
+            XCTAssertEqual(refresh, height, "the kit must restore at the explicit height")
+        }
+    }
+
+    private func restoredRefreshHeight(_ words: [String], restoreHeight: UInt64) async throws -> UInt64 {
+        let walletId = "polyseed-height-test-\(UUID().uuidString)"
+        defer {
+            if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                try? FileManager.default.removeItem(at: support.appendingPathComponent("MoneroKit/\(walletId)"))
+            }
+        }
+        let kit = try MoneroKit.Kit(
+            wallet: MoneroWallet.kitCredentials(for: words),
+            account: 0,
+            restoreHeight: restoreHeight,
+            walletId: walletId,
+            walletPassword: try KeychainStorage.randomWalletFilePassword(),
+            node: MoneroKit.Node(url: URL(string: "https://node.monero.one:443")!, isTrusted: false),
+            networkType: .mainnet,
+            reachabilityManager: ReachabilityManager(),
+            logger: nil,
+            moneroCoreLogLevel: 0
+        )
+        await kit.prepareOnly()
+        let refresh = kit.refreshFromBlockHeight
+        await kit.stopAsync()
+        return refresh
     }
 }

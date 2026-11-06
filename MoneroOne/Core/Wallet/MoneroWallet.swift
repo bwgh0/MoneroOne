@@ -78,6 +78,7 @@ class MoneroWallet: ObservableObject {
         )
 
         let credentials = Self.kitCredentials(for: seed)
+        let startHeight = restoreHeight > 0 ? restoreHeight : (Self.polyseedRestoreHeight(seed: seed) ?? 0)
 
         // Heavy Kit init (SQLite + C++ + crypto) off main thread
         let reachability = reachabilityManager
@@ -86,7 +87,7 @@ class MoneroWallet: ObservableObject {
             let kit = try MoneroKit.Kit(
                 wallet: credentials,
                 account: 0,
-                restoreHeight: restoreHeight,
+                restoreHeight: startHeight,
                 walletId: walletId,
                 walletPassword: try KeychainStorage().walletFilePassword(cacheId: walletId),
                 node: walletNode,
@@ -882,6 +883,25 @@ class MoneroWallet: ObservableObject {
 
     static func restoreHeight(for date: Date) -> UInt64 {
         UInt64(MoneroKit.RestoreHeight.getHeight(date: date))
+    }
+
+    /// The scan start for a Polyseed opened with no restore height: the
+    /// height of its birthday minus one month (the margin 1.1.0 had) from
+    /// the restore-height table. Never later than the birthday or `now`,
+    /// never below 0. nil when `seed` is not a valid Polyseed.
+    ///
+    /// With height 0, wallet2 v0.18.5 converts the birthday itself and
+    /// counts from the latest hard fork (v16, 2022-06-30) only, so every
+    /// Polyseed born before then started at block 2634408 and missed its
+    /// earlier history. An explicit height skips that estimate.
+    nonisolated static func polyseedRestoreHeight(seed: [String], now: Date = Date()) -> UInt64? {
+        guard seed.count == PolyseedCodec.wordCount,
+              case .ok(_, _, let data) = PolyseedCodec.decode(seed.joined(separator: " "))
+        else { return nil }
+        let birthday = min(data.birthdayDate, now)
+        let atBirthday = MoneroKit.RestoreHeight.getHeight(date: birthday)
+        let withMargin = MoneroKit.RestoreHeight.getHeight(date: birthday.addingTimeInterval(-30 * 86_400))
+        return UInt64(max(0, min(withMargin, atBirthday)))
     }
 
     // MARK: - Wallet ID

@@ -498,101 +498,6 @@
         }
       }
     },
-    "1D" : {
-      "comment" : "Widget chart range button: 1 day",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 T"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 D"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 J"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1G"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1日"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1일"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1D"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 D"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1D"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 Z"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 дн"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1G"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 дн"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1天"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1天"
-          }
-        }
-      }
-    },
     "1M" : {
       "comment" : "Chart range button: 1 month",
       "localizations" : {
@@ -969,6 +874,101 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "24 小時"
+          }
+        }
+      }
+    },
+    "24H" : {
+      "comment" : "Chart range button: 24 hours",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 Std."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 h"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 h"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24h"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24時間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24시간"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24u"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 h"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24h"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 h"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 ч"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24S"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24 год"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24小时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24小時"
           }
         }
       }
@@ -6087,96 +6087,96 @@
         }
       }
     },
-    "View the current Monero price and 24h chart." : {
+    "View the Monero price and its chart over 24 hours, a week, a month or a year." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zeigt den aktuellen Monero-Preis und das 24-Std.-Diagramm."
+            "value" : "Zeigt den Monero-Preis und sein Diagramm über 24 Stunden, eine Woche, einen Monat oder ein Jahr."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Consulta el precio actual de Monero y el gráfico de 24 h."
+            "value" : "Consulta el precio de Monero y su gráfico de 24 horas, una semana, un mes o un año."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Consultez le prix actuel du Monero et son graphique sur 24 h."
+            "value" : "Consultez le prix du Monero et son graphique sur 24 heures, une semaine, un mois ou un an."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Visualizza il prezzo attuale di Monero e il grafico delle 24 ore."
+            "value" : "Visualizza il prezzo di Monero e il suo grafico su 24 ore, una settimana, un mese o un anno."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Moneroの現在の価格と24時間チャートを表示します。"
+            "value" : "Moneroの価格と、24時間・1週間・1か月・1年のチャートを表示します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "현재 Monero 가격과 24시간 차트를 확인하세요."
+            "value" : "Monero 가격과 24시간, 1주, 1개월, 1년 차트를 확인하세요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bekijk de huidige Monero-prijs en de 24-uursgrafiek."
+            "value" : "Bekijk de Monero-prijs en de grafiek over 24 uur, een week, een maand of een jaar."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wyświetlaj bieżącą cenę Monero i wykres z 24 h."
+            "value" : "Wyświetlaj cenę Monero i jej wykres z 24 godzin, tygodnia, miesiąca lub roku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Veja o preço atual do Monero e o gráfico de 24h."
+            "value" : "Veja o preço do Monero e o gráfico de 24 horas, uma semana, um mês ou um ano."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vezi prețul Monero curent și graficul pe 24 h."
+            "value" : "Vezi prețul Monero și graficul pe 24 de ore, o săptămână, o lună sau un an."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Текущая цена Monero и график за 24 часа."
+            "value" : "Цена Monero и её график за 24 часа, неделю, месяц или год."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Güncel Monero fiyatını ve 24 saatlik grafiği görüntüleyin."
+            "value" : "Monero fiyatını ve 24 saatlik, haftalık, aylık veya yıllık grafiğini görüntüleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Переглядайте поточну ціну Monero і графік за 24 год."
+            "value" : "Переглядайте ціну Monero і її графік за 24 години, тиждень, місяць або рік."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "查看 Monero 当前价格和 24 小时图表。"
+            "value" : "查看 Monero 价格及其 24 小时、1 周、1 个月或 1 年图表。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "檢視 Monero 目前價格和 24 小時圖表。"
+            "value" : "檢視 Monero 價格及其 24 小時、1 週、1 個月或 1 年圖表。"
           }
         }
       }

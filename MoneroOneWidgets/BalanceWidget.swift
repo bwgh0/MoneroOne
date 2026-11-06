@@ -219,6 +219,7 @@ struct BalanceWidgetView: View {
                     .foregroundColor(.secondary)
                 Text(entry.data.lastUpdated, style: .relative)
                     .font(.system(size: 9))
+                    .multilineTextAlignment(.trailing)
                     .foregroundColor(.secondary)
             }
         }

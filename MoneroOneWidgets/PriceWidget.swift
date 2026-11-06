@@ -20,7 +20,7 @@ struct PriceWidget: Widget {
             }
         }
         .configurationDisplayName("XMR Price")
-        .description("View the current Monero price and 24h chart.")
+        .description("View the Monero price and its chart over 24 hours, a week, a month or a year.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -293,7 +293,7 @@ struct PriceWidgetView: View {
 
     // MARK: - Range Row
 
-    /// 1D 1W 1M 1Y as plain text, the selected range in brand. A tap
+    /// 24H 1W 1M 1Y as plain text, the selected range in brand. A tap
     /// charts that range in place.
     private var rangeRow: some View {
         HStack(spacing: 0) {
@@ -470,7 +470,7 @@ struct PriceWidgetRange {
     var axis: ChartTimeAxis { ChartTimeAxis(rawValue: key) ?? .day }
 
     static let all: [PriceWidgetRange] = [
-        PriceWidgetRange(key: "1D", title: String(localized: "1D", comment: "Widget chart range button: 1 day")),
+        PriceWidgetRange(key: "1D", title: String(localized: "24H", comment: "Chart range button: 24 hours")),
         PriceWidgetRange(key: "7D", title: String(localized: "1W", comment: "Chart range button: 1 week")),
         PriceWidgetRange(key: "1M", title: String(localized: "1M", comment: "Chart range button: 1 month")),
         PriceWidgetRange(key: "1Y", title: String(localized: "1Y", comment: "Chart range button: 1 year")),

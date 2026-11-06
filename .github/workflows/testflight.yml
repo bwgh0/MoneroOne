@@ -23,13 +23,20 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: bwgh0/MoneroKit.Swift
-          ref: 5425173387cd720e7bb4da191b36f743b497a964
+          ref: 878c3fec6ce5eb0dff980f6606d3c527fc793904
           path: MoneroKit.Swift
           # Required so `Monero.xcframework/**/*.a` is fetched as
           # the real binary instead of left as an LFS pointer.
           # Without this the linker fails with
           # `ld: unknown file type in libMoneroCombined.a`.
           lfs: true
+
+      - name: Verify wallet2 binary against pinned hash
+        # MoneroKit.Swift is checked out by branch with no protection, so the
+        # 217 MB LFS binary it carries is otherwise invisible to review. This
+        # pins it to the reviewed one-liner in MoneroKit-xcframework.sha256.
+        run: |
+          (cd MoneroKit.Swift && shasum -a 256 -c <(grep -v '^#' "$GITHUB_WORKSPACE/MoneroKit-xcframework.sha256"))
 
       - name: Fix MoneroKit path for CI
         run: |

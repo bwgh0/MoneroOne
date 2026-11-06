@@ -33,6 +33,11 @@ struct WalletInfo: Identifiable, Codable, Equatable {
     /// `nil` for non-hardware wallets.
     var deviceWalletId: String?
 
+    /// True when the wallet was made or restored with a seed passphrase.
+    /// Not a secret: it only tells Backup Seed to say the words alone do
+    /// not restore this wallet. The passphrase itself is never stored.
+    var hasPassphrase: Bool
+
     var keychainPrefix: String { "one.monero.MoneroOne.wallet.\(id.uuidString)" }
 
     /// Convenience — true when the wallet has no on-device spend key.
@@ -61,9 +66,10 @@ struct WalletInfo: Identifiable, Codable, Equatable {
         case cachedPrimaryAddress, cachedBalance
         case derivedWalletId
         case deviceWalletId
+        case hasPassphrase
     }
 
-    init(id: UUID, name: String, emoji: String = "\u{1F4B0}", source: WalletSource, createdAt: Date, restoreHeight: UInt64, syncResetCount: Int, userCreatedSubaddressIndices: [Int], cachedPrimaryAddress: String?, cachedBalance: Decimal?, derivedWalletId: String? = nil, deviceWalletId: String? = nil) {
+    init(id: UUID, name: String, emoji: String = "\u{1F4B0}", source: WalletSource, createdAt: Date, restoreHeight: UInt64, syncResetCount: Int, userCreatedSubaddressIndices: [Int], cachedPrimaryAddress: String?, cachedBalance: Decimal?, derivedWalletId: String? = nil, deviceWalletId: String? = nil, hasPassphrase: Bool = false) {
         self.id = id
         self.name = name
         self.emoji = emoji
@@ -76,6 +82,7 @@ struct WalletInfo: Identifiable, Codable, Equatable {
         self.cachedBalance = cachedBalance
         self.derivedWalletId = derivedWalletId
         self.deviceWalletId = deviceWalletId
+        self.hasPassphrase = hasPassphrase
     }
 
     init(from decoder: Decoder) throws {
@@ -92,5 +99,6 @@ struct WalletInfo: Identifiable, Codable, Equatable {
         cachedBalance = try container.decodeIfPresent(Decimal.self, forKey: .cachedBalance)
         derivedWalletId = try container.decodeIfPresent(String.self, forKey: .derivedWalletId)
         deviceWalletId = try container.decodeIfPresent(String.self, forKey: .deviceWalletId)
+        hasPassphrase = try container.decodeIfPresent(Bool.self, forKey: .hasPassphrase) ?? false
     }
 }

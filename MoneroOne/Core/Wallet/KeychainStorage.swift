@@ -492,14 +492,26 @@ class KeychainStorage {
 
     // MARK: - Wallet-ID-Scoped Methods
 
-    /// Save seed encrypted with PIN for a specific wallet
-    func saveSeed(_ seed: String, pin: String, walletId: UUID) throws {
+    /// Save seed encrypted with PIN for a specific wallet.
+    ///
+    /// `displaySeed`: for a wallet with a passphrase, the words the user
+    /// wrote down. `seed` is then the wallet's own seed (the words with the
+    /// passphrase applied), which opens the wallet and names its cache. Both
+    /// go under the same PIN and salt; the passphrase is never stored.
+    func saveSeed(_ seed: String, pin: String, walletId: UUID, displaySeed: String? = nil) throws {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
         guard let salt = generateSalt() else { throw KeychainError.encryptionFailed }
         let pinHash = hashPin(pin, salt: salt)
 
         guard let encryptedSeed = encrypt(seed, with: pin, salt: salt) else {
             throw KeychainError.encryptionFailed
+        }
+        var encryptedDisplaySeed: Data?
+        if let displaySeed {
+            guard let data = encrypt(displaySeed, with: pin, salt: salt) else {
+                throw KeychainError.encryptionFailed
+            }
+            encryptedDisplaySeed = data
         }
 
         // Delete existing
@@ -509,12 +521,28 @@ class KeychainStorage {
         try saveKeychainItem(account: "\(prefix).seed", data: encryptedSeed)
         try saveKeychainItem(account: "\(prefix).pinhash", data: pinHash)
         try saveKeychainItem(account: "\(prefix).salt", data: salt)
+        if let encryptedDisplaySeed {
+            try saveKeychainItem(account: "\(prefix).displayseed", data: encryptedDisplaySeed)
+        }
 
         resetFailedAttempts()
     }
 
     /// Retrieve seed for a specific wallet
     func getSeed(pin: String, walletId: UUID) throws -> String? {
+        try getSeedItem(suffix: "seed", pin: pin, walletId: walletId)
+    }
+
+    /// The words the user wrote down, for a wallet with a passphrase. Nil
+    /// for a wrong PIN and for a wallet without a passphrase. The same PIN
+    /// check and lockout as `getSeed(pin:walletId:)`.
+    func getDisplaySeed(pin: String, walletId: UUID) throws -> String? {
+        let account = "one.monero.MoneroOne.wallet.\(walletId.uuidString).displayseed"
+        guard !itemIsMissing(account: account) else { return nil }
+        return try getSeedItem(suffix: "displayseed", pin: pin, walletId: walletId)
+    }
+
+    private func getSeedItem(suffix: String, pin: String, walletId: UUID) throws -> String? {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
 
         // A missing verifier or salt is a missing key, not a wrong PIN: it
@@ -534,8 +562,8 @@ class KeychainStorage {
         resetFailedAttempts()
 
         guard let salt = getKeychainData(account: "\(prefix).salt") else { return nil }
-        guard let encryptedData = getKeychainData(account: "\(prefix).seed") else {
-            if itemIsMissing(account: "\(prefix).seed") { throw KeychainError.keysMissing }
+        guard let encryptedData = getKeychainData(account: "\(prefix).\(suffix)") else {
+            if itemIsMissing(account: "\(prefix).\(suffix)") { throw KeychainError.keysMissing }
             return nil
         }
         return decrypt(encryptedData, with: pin, salt: salt)
@@ -544,7 +572,7 @@ class KeychainStorage {
     /// Delete seed for a specific wallet
     func deleteSeed(walletId: UUID) {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
-        for suffix in ["seed", "pinhash", "salt"] {
+        for suffix in ["seed", "pinhash", "salt", "displayseed"] {
             deleteKeychainItem(account: "\(prefix).\(suffix)")
         }
     }

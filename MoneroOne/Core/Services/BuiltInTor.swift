@@ -145,6 +145,12 @@ enum TorControl {
         }
         return nil
     }
+
+    /// True only for the reply `status/circuit-established=1`: tor has a
+    /// working circuit now.
+    static func circuitEstablished(from line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces) == "status/circuit-established=1"
+    }
 }
 
 /// Splits the bytes of a control connection into replies and events.
@@ -185,12 +191,23 @@ struct TorControlParser {
     }
 }
 
+/// Sends commands to tor's control port. Tests use a fake.
+protocol TorControlChannel: AnyObject, Sendable {
+    /// Gets the reply, or nil when the connection closed first.
+    typealias ReplyHandler = @Sendable (TorControlMessage?) -> Void
+
+    /// Sends one command. Replies come in the order of the commands.
+    func send(_ command: String, reply: @escaping ReplyHandler)
+}
+
+extension TorControlChannel {
+    func send(_ command: String) { send(command) { _ in } }
+}
+
 /// The owning control connection to built-in tor. A reader thread reads
 /// replies and events. Replies come in the order of the commands. It stays
 /// open while the app runs: tor exits when it closes.
-final class TorControlConnection: @unchecked Sendable {
-    /// Gets the reply, or nil when the connection closed first.
-    typealias ReplyHandler = @Sendable (TorControlMessage?) -> Void
+final class TorControlConnection: TorControlChannel, @unchecked Sendable {
 
     private let fd: Int32
     private let onEvent: @Sendable (TorControlMessage) -> Void
@@ -212,7 +229,7 @@ final class TorControlConnection: @unchecked Sendable {
         thread.start()
     }
 
-    func send(_ command: String, reply: @escaping ReplyHandler = { _ in }) {
+    func send(_ command: String, reply: @escaping ReplyHandler) {
         let bytes = Array((command + "\r\n").utf8)
         lock.lock()
         guard !closed else {
@@ -292,19 +309,43 @@ protocol TorEngine: AnyObject {
     func start(arguments: [String], handler: @escaping @Sendable (TorEngineEvent) -> Void) -> Bool
     /// Turns tor's network on or off. Tor closes its SOCKS listener and
     /// every connection while it is off. After on, the bootstrap status
-    /// and `.ready` with the new SOCKS port follow.
+    /// follows, and `.ready` with the SOCKS port once tor has a circuit.
     func setNetwork(enabled: Bool)
 }
 
 /// Tor in this process, through the tor_api.h functions of TorKit.
+///
+/// `.ready` needs bootstrap 100 and a circuit (`status/circuit-established`).
+/// Tor's bootstrap stays at 100 after its network was off and on: only the
+/// circuit shows that tor works again. Tor clears it when its network goes
+/// off and sets it once it has built a new circuit. With no circuit
+/// `nudgeAfter` after network on, tor's network goes off and on once more,
+/// as a user toggle does, and again after each further `nudgeAfter`.
 final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
+    /// The time between two circuit checks.
+    static let circuitPoll: Duration = .milliseconds(500)
+    /// After this long with no circuit, tor's network goes off and on again.
+    /// A slow guard can otherwise hold tor without a circuit for minutes.
+    static let nudgeAfter: Duration = .seconds(30)
+
+    private let circuitPoll: Duration
+    private let nudgeAfter: Duration
     private let lock = NSLock()
-    private var control: TorControlConnection?
+    private var control: TorControlChannel?
     private var handler: (@Sendable (TorEngineEvent) -> Void)?
     /// Changes at each network change. A reply to a question asked before
     /// the change is dropped.
     private var epoch = 0
-    private var askedForListener = false
+    /// The circuit checks of this epoch began.
+    private var checkingCircuit = false
+    /// The network on, or the last nudge: the next nudge counts from here.
+    private var lastTry = ContinuousClock.now
+
+    init(circuitPoll: Duration = EmbeddedTorEngine.circuitPoll,
+         nudgeAfter: Duration = EmbeddedTorEngine.nudgeAfter) {
+        self.circuitPoll = circuitPoll
+        self.nudgeAfter = nudgeAfter
+    }
 
     /// Only one tor can run in a process, and only once: after
     /// `tor_run_main` returns, tor's freed state makes a second run unsafe.
@@ -338,14 +379,9 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
             return false
         }
         let control = TorControlConnection(fd: fd) { [weak self] message in
-            guard let self, let line = message.lines.first,
-                  let bootstrap = TorControl.bootstrap(from: line) else { return }
-            report(bootstrap, epoch: lock.withLock { self.epoch })
+            self?.handleEvent(message)
         }
-        lock.withLock {
-            self.control = control
-            self.handler = handler
-        }
+        attach(control: control, handler: handler)
 
         let thread = Thread {
             let code = tor_run_main(run.configuration)
@@ -365,17 +401,44 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
         return true
     }
 
+    /// Takes the control connection and the event handler. `start` calls
+    /// it; tests call it with a fake connection.
+    func attach(control: TorControlChannel, handler: @escaping @Sendable (TorEngineEvent) -> Void) {
+        lock.withLock {
+            self.control = control
+            self.handler = handler
+            lastTry = .now
+        }
+    }
+
+    /// An event on the control connection, such as a STATUS_CLIENT
+    /// bootstrap status.
+    func handleEvent(_ message: TorControlMessage) {
+        guard let line = message.lines.first, let bootstrap = TorControl.bootstrap(from: line) else { return }
+        report(bootstrap, epoch: lock.withLock { epoch })
+    }
+
     func setNetwork(enabled: Bool) {
-        let control: TorControlConnection? = lock.withLock {
+        let control: TorControlChannel? = lock.withLock {
             epoch += 1
-            askedForListener = false
+            checkingCircuit = false
+            if enabled { lastTry = .now }
             return self.control
         }
         control?.send("SETCONF DisableNetwork=\(enabled ? 0 : 1)")
         if enabled { askBootstrapPhase() }
     }
 
-    private func askBootstrapPhase() {
+    /// The first line of tor's reply to `GETINFO key`, or nil.
+    func getInfo(_ key: String, reply: @escaping @Sendable (String?) -> Void) {
+        let control = lock.withLock { self.control }
+        guard let control else { return reply(nil) }
+        control.send("GETINFO \(key)") { message in
+            reply(message.flatMap { $0.code == 250 ? $0.lines.first : nil })
+        }
+    }
+
+    func askBootstrapPhase() {
         let (control, epoch) = lock.withLock { (self.control, self.epoch) }
         control?.send("GETINFO status/bootstrap-phase") { [weak self] reply in
             guard let reply, reply.code == 250, let line = reply.lines.first,
@@ -385,17 +448,61 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
     }
 
     private func report(_ bootstrap: TorBootstrap, epoch: Int) {
-        let state: (TorControlConnection?, (@Sendable (TorEngineEvent) -> Void)?)? = lock.withLock {
+        let state: (check: Bool, handler: (@Sendable (TorEngineEvent) -> Void)?)? = lock.withLock {
             guard epoch == self.epoch else { return nil }
-            guard bootstrap.progress == 100 else { return (nil, handler) }
-            guard !askedForListener else { return (nil, handler) }
-            askedForListener = true
-            return (control, handler)
+            guard bootstrap.progress == 100, !checkingCircuit else { return (false, handler) }
+            checkingCircuit = true
+            return (true, handler)
         }
-        guard let state, let handler = state.1 else { return }
-        let control = state.0
+        guard let state, let handler = state.handler else { return }
         handler(.bootstrap(bootstrap))
-        control?.send("GETINFO net/listeners/socks") { [weak self] reply in
+        if state.check { checkCircuit(epoch: epoch) }
+    }
+
+    /// Asks tor for its circuit until it has one, then for its SOCKS
+    /// listener. It stops when the network changes (a new epoch).
+    private func checkCircuit(epoch: Int) {
+        guard let control = lock.withLock({ epoch == self.epoch ? self.control : nil }) else { return }
+        control.send("GETINFO status/circuit-established") { [weak self] reply in
+            // Nil: the connection closed, and `.exited` follows.
+            guard let self, let reply else { return }
+            if reply.code == 250, let line = reply.lines.first, TorControl.circuitEstablished(from: line) {
+                askForListener(epoch: epoch)
+            } else {
+                waitForCircuit(epoch: epoch)
+            }
+        }
+    }
+
+    private func waitForCircuit(epoch: Int) {
+        let state: (control: TorControlChannel?, waited: Duration?)? = lock.withLock {
+            guard epoch == self.epoch else { return nil }
+            let waited = lastTry.duration(to: .now)
+            guard waited > nudgeAfter else { return (nil, nil) }
+            lastTry = .now
+            return (control, waited)
+        }
+        guard let state else { return }
+        if let control = state.control, let waited = state.waited {
+            let seconds = Double(waited.components.seconds) + Double(waited.components.attoseconds) / 1e18
+            DiagnosticLog.shared.log(String(format: "Tor: no circuit after %.0f s, network off and on", seconds))
+            control.send("SETCONF DisableNetwork=1")
+            control.send("SETCONF DisableNetwork=0")
+        }
+        let poll = circuitPoll.components
+        let delay = Double(poll.seconds) + Double(poll.attoseconds) / 1e18
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.checkCircuit(epoch: epoch)
+        }
+    }
+
+    private func askForListener(epoch: Int) {
+        let state: (control: TorControlChannel?, handler: (@Sendable (TorEngineEvent) -> Void)?)? = lock.withLock {
+            epoch == self.epoch ? (control, handler) : nil
+        }
+        guard let state, let control = state.control, let handler = state.handler else { return }
+        // Only the port that tor itself reports listening on.
+        control.send("GETINFO net/listeners/socks") { [weak self] reply in
             guard let self, lock.withLock({ epoch == self.epoch }) else { return }
             let line = reply.flatMap { $0.code == 250 ? $0.lines.first : nil }
             handler(.ready(line.flatMap(TorControl.socksProxy(fromListeners:))))

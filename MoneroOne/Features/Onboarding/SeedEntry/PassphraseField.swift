@@ -142,6 +142,10 @@ private struct PassphraseTextField: UIViewRepresentable {
         field.smartQuotesType = .no
         field.smartDashesType = .no
         field.smartInsertDeleteType = .no
+        // A secure field with no content type makes iOS offer "Save
+        // Password?" when the step ends, which would copy the passphrase
+        // into Passwords. The one-time-code type turns that offer off.
+        field.textContentType = .oneTimeCode
         field.returnKeyType = .done
         field.clearButtonMode = .never
         field.accessibilityIdentifier = identifier

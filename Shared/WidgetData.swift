@@ -21,7 +21,6 @@ public struct WidgetData: Codable {
     public var currentPrice: Double?
     public var priceChange24h: Double?
     public var priceCurrency: String?  // "usd", "eur", etc.
-    public var priceChartPoints: [Double]?  // Simplified: just Y values for sparkline (~24 points for 24h)
     public var priceHigh24h: Double?
     public var priceLow24h: Double?
     public var priceLastUpdated: Date?
@@ -63,7 +62,6 @@ public struct WidgetData: Codable {
         currentPrice: Double? = nil,
         priceChange24h: Double? = nil,
         priceCurrency: String? = nil,
-        priceChartPoints: [Double]? = nil,
         priceHigh24h: Double? = nil,
         priceLow24h: Double? = nil,
         priceLastUpdated: Date? = nil
@@ -79,7 +77,6 @@ public struct WidgetData: Codable {
         self.currentPrice = currentPrice
         self.priceChange24h = priceChange24h
         self.priceCurrency = priceCurrency
-        self.priceChartPoints = priceChartPoints
         self.priceHigh24h = priceHigh24h
         self.priceLow24h = priceLow24h
         self.priceLastUpdated = priceLastUpdated
@@ -102,7 +99,6 @@ public struct WidgetData: Codable {
         currentPrice = try container.decodeIfPresent(Double.self, forKey: .currentPrice)
         priceChange24h = try container.decodeIfPresent(Double.self, forKey: .priceChange24h)
         priceCurrency = try container.decodeIfPresent(String.self, forKey: .priceCurrency)
-        priceChartPoints = try container.decodeIfPresent([Double].self, forKey: .priceChartPoints)
         priceHigh24h = try container.decodeIfPresent(Double.self, forKey: .priceHigh24h)
         priceLow24h = try container.decodeIfPresent(Double.self, forKey: .priceLow24h)
         priceLastUpdated = try container.decodeIfPresent(Date.self, forKey: .priceLastUpdated)
@@ -110,7 +106,7 @@ public struct WidgetData: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case balance, balanceFormatted, fiatBalance, syncStatus, lastUpdated, recentTransactions, isTestnet, isEnabled
-        case currentPrice, priceChange24h, priceCurrency, priceChartPoints, priceHigh24h, priceLow24h, priceLastUpdated
+        case currentPrice, priceChange24h, priceCurrency, priceHigh24h, priceLow24h, priceLastUpdated
     }
 }
 
@@ -130,6 +126,35 @@ public struct WidgetTransaction: Codable, Identifiable {
         self.amountFormatted = amountFormatted
         self.timestamp = timestamp
         self.isConfirmed = isConfirmed
+    }
+}
+
+/// The price chart samples of one range, as the app's chart draws them:
+/// every real sample, then the live price, in the selected currency.
+/// `times[i]` is when `prices[i]` was sampled.
+public struct WidgetPriceSeries: Codable, Equatable {
+    public var times: [Date]
+    public var prices: [Double]
+
+    public init(times: [Date], prices: [Double]) {
+        self.times = times
+        self.prices = prices
+    }
+}
+
+/// The price chart of each range the price widgets offer, saved by the app
+/// whenever it loads a range or the price. The widgets read only this file
+/// and never fetch, so a range tap needs no network (and none with Tor on).
+public struct WidgetPriceCharts: Codable, Equatable {
+    /// Range keys, as the app's chart cache uses them.
+    public static let ranges = ["1D", "7D", "1M", "1Y"]
+
+    public var currency: String
+    public var series: [String: WidgetPriceSeries]
+
+    public init(currency: String, series: [String: WidgetPriceSeries]) {
+        self.currency = currency
+        self.series = series
     }
 }
 
@@ -215,9 +240,34 @@ public class WidgetDataManager {
         }
     }
 
+    private var priceChartsURL: URL? {
+        containerURL?.appendingPathComponent("widgetPriceCharts.json")
+    }
+
+    /// Saves the price charts in their own file, so the wallet's frequent
+    /// load-modify-save of `widgetData.json` does not carry them.
+    public func savePriceCharts(_ charts: WidgetPriceCharts) {
+        guard let url = priceChartsURL else { return }
+        queue.sync {
+            do {
+                try JSONEncoder().encode(charts).write(to: url, options: .atomic)
+            } catch {
+                os_log("❌ Price charts save failed: %{public}@", log: widgetLog, type: .error, error.localizedDescription)
+            }
+        }
+    }
+
+    public func loadPriceCharts() -> WidgetPriceCharts? {
+        guard let url = priceChartsURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WidgetPriceCharts.self, from: data)
+    }
+
     public func clear() {
         guard let url = fileURL else { return }
         try? FileManager.default.removeItem(at: url)
+        if let charts = priceChartsURL {
+            try? FileManager.default.removeItem(at: charts)
+        }
     }
 
     public static var placeholder: WidgetData {
@@ -247,7 +297,6 @@ public class WidgetDataManager {
             currentPrice: nil,
             priceChange24h: nil,
             priceCurrency: "usd",
-            priceChartPoints: nil,
             priceHigh24h: nil,
             priceLow24h: nil,
             priceLastUpdated: nil

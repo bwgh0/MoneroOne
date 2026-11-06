@@ -27,35 +27,24 @@ struct PriceWidget: Widget {
 
 struct PriceProvider: TimelineProvider {
     func placeholder(in context: Context) -> PriceEntry {
-        PriceEntry(date: Date(), data: WidgetDataManager.pricePlaceholder)
+        PriceEntry(date: Date(), data: WidgetDataManager.pricePlaceholder, range: "1D", series: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (PriceEntry) -> Void) {
-        let cached = WidgetDataManager.shared.load()
-        let data = (cached?.currentPrice != nil) ? cached! : WidgetDataManager.pricePlaceholder
-        completion(PriceEntry(date: Date(), data: data))
+        completion(Self.entry())
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PriceEntry>) -> Void) {
         os_log("getTimeline called for PriceWidget", log: widgetLog, type: .info)
 
-        // Widget extensions have limited runtime (~10-30 seconds) and network is unreliable.
-        // Instead of fetching data ourselves, we rely on cached data prepared by the main app.
-        // The main app's PriceService saves data and triggers WidgetCenter.shared.reloadTimelines().
-
-        let data: WidgetData
-        if let cached = WidgetDataManager.shared.load(), cached.currentPrice != nil {
-            os_log("Using cached price data: %{public}@", log: widgetLog, type: .info, String(describing: cached.currentPrice))
-            data = cached
-        } else {
-            os_log("No cached data available - waiting for main app", log: widgetLog, type: .info)
-            data = WidgetDataManager.pricePlaceholder
-        }
-
-        let entry = PriceEntry(date: Date(), data: data)
+        // The widget never fetches: it draws what the app saved in the App
+        // Group (the price, and every range's samples), so it makes no
+        // network request, with Tor on or off. The app reloads this
+        // timeline whenever it saves.
+        let entry = Self.entry()
 
         // Determine refresh interval based on data availability
-        let hasData = data.currentPrice != nil
+        let hasData = entry.data.currentPrice != nil
         let refreshMinutes = hasData ? 15 : 2  // Retry sooner if no data (waiting for app)
         os_log("Next refresh in %d minutes (hasData=%d)", log: widgetLog, type: .info, refreshMinutes, hasData ? 1 : 0)
 
@@ -63,11 +52,30 @@ struct PriceProvider: TimelineProvider {
         let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
         completion(timeline)
     }
+
+    /// The saved price and the samples of the range the widgets show.
+    private static func entry() -> PriceEntry {
+        let range = WidgetPreferences.priceRange
+        guard let cached = WidgetDataManager.shared.load(), cached.currentPrice != nil else {
+            os_log("No cached data available - waiting for main app", log: widgetLog, type: .info)
+            return PriceEntry(date: Date(), data: WidgetDataManager.pricePlaceholder, range: range, series: nil)
+        }
+        // Samples saved in another currency would draw against the wrong
+        // price; they are replaced on the app's next save.
+        let charts = WidgetDataManager.shared.loadPriceCharts()
+        let series = charts?.currency == cached.priceCurrency ? charts?.series[range] : nil
+        return PriceEntry(date: Date(), data: cached, range: range, series: series)
+    }
 }
 
 struct PriceEntry: TimelineEntry {
     let date: Date
     let data: WidgetData
+    /// The range the medium and large widgets chart ("1D", "7D", "1M", "1Y").
+    let range: String
+    /// That range's samples, in the price's currency. Nil until the app has
+    /// loaded the range.
+    let series: WidgetPriceSeries?
 }
 
 struct PriceWidgetView: View {
@@ -178,12 +186,12 @@ struct PriceWidgetView: View {
                         .lineLimit(1)
                 }
 
-                if let change = entry.data.priceChange24h {
+                if let change = rangeChange {
                     priceChangeBadge(change)
                 }
 
-                // High/Low stats
-                if let high = entry.data.priceHigh24h, let low = entry.data.priceLow24h {
+                // High/Low of the range on the chart
+                if let low = entry.series?.prices.min(), let high = entry.series?.prices.max() {
                     HStack(spacing: 8) {
                         HStack(spacing: 2) {
                             Image(systemName: "arrow.up")
@@ -206,13 +214,20 @@ struct PriceWidgetView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Right side - Sparkline chart
-            if let points = entry.data.priceChartPoints, points.count > 1 {
-                sparklineChart(points: points)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.trailing, -16) // Extend to widget edge
-                    .padding(.vertical, -16)
+            // Right side - Range row over the chart
+            VStack(spacing: 8) {
+                rangeRow
+
+                if let points = chartPoints {
+                    sparklineChart(points: points)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.trailing, -16) // Extend to widget edge
+                        .padding(.bottom, -16)
+                } else {
+                    chartUnavailable
+                }
             }
+            .frame(maxWidth: .infinity)
         }
         .widgetURL(URL(string: "moneroone://price"))
     }
@@ -246,41 +261,24 @@ struct PriceWidgetView: View {
                         Text(formatPrice(price))
                             .font(.system(.title3, design: .monospaced).bold())
                     }
-                    if let change = entry.data.priceChange24h {
+                    if let change = rangeChange {
                         priceChangeBadge(change)
                     }
                 }
             }
 
-            // Chart with Y-axis labels
-            if let points = entry.data.priceChartPoints, points.count > 1 {
+            rangeRow
+
+            // Chart with axes, as the app's price chart draws them
+            if let points = chartPoints {
                 fullChart(points: points)
                     .frame(maxHeight: .infinity)
-                    .padding(.top, 8) // Space from header
-                    .padding(.leading, -8) // Small extension for X-axis labels
-                    .padding(.trailing, -4) // Small extension for Y-axis labels
             } else {
-                Spacer()
-                HStack {
-                    Spacer()
-                    Text("Chart data unavailable")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                }
-                Spacer()
+                chartUnavailable
             }
 
             // Footer
             HStack {
-                Text("24h")
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.brand.opacity(0.15))
-                    .foregroundColor(.brand)
-                    .clipShape(Capsule())
-
                 Spacer()
 
                 if let lastUpdated = entry.data.priceLastUpdated {
@@ -291,6 +289,35 @@ struct PriceWidgetView: View {
             }
         }
         .widgetURL(URL(string: "moneroone://price"))
+    }
+
+    // MARK: - Range Row
+
+    /// 1D 1W 1M 1Y as plain text, the selected range in brand. A tap
+    /// charts that range in place.
+    private var rangeRow: some View {
+        HStack(spacing: 0) {
+            ForEach(PriceWidgetRange.all, id: \.key) { range in
+                let isSelected = range.key == entry.range
+                Button(intent: SelectPriceRangeIntent(range: range.key)) {
+                    Text(range.title)
+                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.brand : Color.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(range.axis.spokenName)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+
+    private var chartUnavailable: some View {
+        Text("Chart data unavailable")
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Helper Views
@@ -310,110 +337,106 @@ struct PriceWidgetView: View {
         .clipShape(Capsule())
     }
 
-    private func sparklineChart(points: [Double]) -> some View {
-        let chartColor: Color = .brand
+    // MARK: - Chart
 
-        return Chart(points.indices, id: \.self) { index in
-            AreaMark(
-                x: .value("", index),
-                y: .value("", points[index])
-            )
-            .foregroundStyle(.linearGradient(
-                colors: [chartColor.opacity(0.4), chartColor.opacity(0.0)],
-                startPoint: .top,
-                endPoint: .bottom
-            ))
-            .interpolationMethod(.monotone)
-
-            LineMark(
-                x: .value("", index),
-                y: .value("", points[index])
-            )
-            .foregroundStyle(chartColor)
-            .lineStyle(StrokeStyle(lineWidth: 1.5))
-            .interpolationMethod(.monotone)
+    /// Every saved sample at its own time, nil below two samples.
+    private var chartPoints: [PriceWidgetPoint]? {
+        guard let series = entry.series, series.times.count == series.prices.count, series.prices.count >= 2 else {
+            return nil
         }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartLegend(.hidden)
-        .chartYScale(domain: (points.min() ?? 0) * 0.995 ... (points.max() ?? 1) * 1.005)
-        .chartXScale(domain: 0...(points.count - 1))
-        .chartPlotStyle { plotArea in
-            plotArea.padding(.horizontal, 0)
-        }
+        return zip(series.times, series.prices).map { PriceWidgetPoint(timestamp: $0, price: $1) }
     }
 
-    private func fullChart(points: [Double]) -> some View {
-        let chartColor: Color = .brand
-        let minVal = points.min() ?? 0
-        let maxVal = points.max() ?? 1
-        let range = maxVal - minVal
-        let padding = range * 0.05
+    /// Change across the charted range, first sample to the live tip, as
+    /// the app's price header shows it.
+    private var rangeChange: Double? {
+        guard let first = entry.series?.prices.first, let last = entry.series?.prices.last,
+              (entry.series?.prices.count ?? 0) >= 2, first > 0 else { return nil }
+        return (last - first) / first * 100
+    }
 
-        // Calculate nice Y-axis values within the actual data range
-        let yAxisMin = minVal - padding
-        let yAxisMax = maxVal + padding
-        let yAxisValues = [yAxisMin, (yAxisMin + yAxisMax) / 2, yAxisMax]
+    private var timeAxis: ChartTimeAxis {
+        ChartTimeAxis(rawValue: entry.range) ?? .day
+    }
 
-        return Chart(points.indices, id: \.self) { index in
+    private var chartLabel: String {
+        String(localized: "\(String(localized: "Monero price")) chart, \(timeAxis.spokenSpan)",
+               comment: "VoiceOver: chart name, then the time it covers")
+    }
+
+    /// The app chart's marks: straight segments through every raw sample,
+    /// brand line 2pt over a brand fill that fades from 40% to 0.
+    private func chartMarks(points: [PriceWidgetPoint], domain: ClosedRange<Double>) -> some View {
+        Chart(points) { point in
             AreaMark(
-                x: .value("", index),
-                yStart: .value("", minVal - padding),
-                yEnd: .value("", points[index])
+                x: .value("Time", point.timestamp),
+                yStart: .value("Min", domain.lowerBound),
+                yEnd: .value("Value", point.price)
             )
-            .foregroundStyle(.linearGradient(
-                colors: [chartColor.opacity(0.3), chartColor.opacity(0.0)],
-                startPoint: .top,
-                endPoint: .bottom
-            ))
-            .interpolationMethod(.monotone)
+            .foregroundStyle(LinearGradient(colors: [Color.brand.opacity(0.4), Color.brand.opacity(0)],
+                                            startPoint: .top, endPoint: .bottom))
+            .interpolationMethod(.linear)
 
             LineMark(
-                x: .value("", index),
-                y: .value("", points[index])
+                x: .value("Time", point.timestamp),
+                y: .value("Value", point.price)
             )
-            .foregroundStyle(chartColor)
+            .foregroundStyle(Color.brand)
             .lineStyle(StrokeStyle(lineWidth: 2))
-            .interpolationMethod(.monotone)
+            .interpolationMethod(.linear)
         }
-        .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Color.secondary.opacity(0.3))
-                AxisValueLabel {
-                    if let index = value.as(Int.self) {
-                        // 48 points = 24 hours, so each point = 30 min
-                        let minutesAgo = (points.count - 1 - index) * 30
-                        let pointTime = Date().addingTimeInterval(-Double(minutesAgo) * 60)
-                        let hour = Calendar.current.component(.hour, from: pointTime)
-                        let displayHour = hour == 0 ? 12 : (hour > 12 ? hour - 12 : hour)
-                        let ampm = hour < 12 ? "a" : "p"
-                        Text("\(displayHour)\(ampm)")
-                            .font(.system(size: 8))
-                            .foregroundColor(.secondary)
-                    }
-                }
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: yAxisValues) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                    .foregroundStyle(Color.secondary.opacity(0.3))
-                AxisValueLabel {
-                    if let price = value.as(Double.self) {
-                        Text(formatCompactPrice(price))
-                            .font(.system(size: 9, design: .monospaced))
-                            .foregroundColor(.secondary)
-                    }
-                }
-            }
-        }
+        .chartYScale(domain: domain)
+        .chartXScale(domain: points[0].timestamp...points[points.count - 1].timestamp)
         .chartLegend(.hidden)
-        .chartYScale(domain: yAxisMin...yAxisMax)
-        .chartXScale(domain: 0...(points.count - 1))
-        .chartPlotStyle { plotArea in
-            plotArea.padding(.horizontal, 0)
-        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chartLabel)
+    }
+
+    private func sparklineChart(points: [PriceWidgetPoint]) -> some View {
+        chartMarks(points: points, domain: ChartYDomain.fitting(points.map(\.price)))
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+    }
+
+    /// Axes as the app's price chart labels them: time ticks on calendar
+    /// landmarks for the range, three amount labels on the trailing edge.
+    private func fullChart(points: [PriceWidgetPoint]) -> some View {
+        let domain = ChartYDomain.fitting(points.map(\.price))
+        let axis = timeAxis
+        let ticks = axis.ticks(in: points[0].timestamp...points[points.count - 1].timestamp)
+        let currency = entry.data.priceCurrency ?? "usd"
+        return chartMarks(points: points, domain: domain)
+            .chartXAxis {
+                AxisMarks(values: ticks) { mark in
+                    AxisGridLine()
+                    AxisValueLabel(collisionResolution: .greedy) {
+                        if let date = mark.as(Date.self) {
+                            Text(axis.tickLabel(for: date))
+                        }
+                    }
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { mark in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let amount = mark.as(Double.self) {
+                            Text(Self.axisAmount(amount, currencyCode: currency, span: domain.upperBound - domain.lowerBound))
+                                .font(.caption2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
+                }
+            }
+    }
+
+    /// Axis amount with as many decimals as the axis span needs, as in the app.
+    private static func axisAmount(_ amount: Double, currencyCode: String, span: Double) -> String {
+        let formatter = FiatCurrency.formatter(for: currencyCode)
+        formatter.maximumFractionDigits = span < 5 ? 2 : 0
+        formatter.minimumFractionDigits = formatter.maximumFractionDigits
+        return formatter.string(from: NSNumber(value: amount)) ?? "\(Int(amount))"
     }
 
     // MARK: - Formatting
@@ -431,9 +454,34 @@ struct PriceWidgetView: View {
     }
 }
 
-struct PriceWidget_Previews: PreviewProvider {
-    // Sample data for previews only
-    static var previewData: WidgetData {
+/// One sample of a Price widget chart.
+struct PriceWidgetPoint: Identifiable {
+    var id: Date { timestamp }
+    let timestamp: Date
+    let price: Double
+}
+
+/// The ranges the medium and large Price widgets offer, in row order.
+struct PriceWidgetRange {
+    /// The app's chart cache key.
+    let key: String
+    let title: String
+
+    var axis: ChartTimeAxis { ChartTimeAxis(rawValue: key) ?? .day }
+
+    static let all: [PriceWidgetRange] = [
+        PriceWidgetRange(key: "1D", title: String(localized: "1D", comment: "Widget chart range button: 1 day")),
+        PriceWidgetRange(key: "7D", title: String(localized: "1W", comment: "Chart range button: 1 week")),
+        PriceWidgetRange(key: "1M", title: String(localized: "1M", comment: "Chart range button: 1 month")),
+        PriceWidgetRange(key: "1Y", title: String(localized: "1Y", comment: "Chart range button: 1 year")),
+    ]
+}
+
+// MARK: - Previews
+
+private enum PricePreview {
+    /// Sample data for previews only.
+    static var data: WidgetData {
         WidgetData(
             balance: 0,
             balanceFormatted: "0.0000",
@@ -445,24 +493,50 @@ struct PriceWidget_Previews: PreviewProvider {
             currentPrice: 455.00,
             priceChange24h: -1.25,
             priceCurrency: "usd",
-            priceChartPoints: [440, 445, 442, 448, 455, 460, 458, 462, 455, 450, 448, 452, 458, 465, 460, 455, 450, 445, 448, 452, 455, 458, 456, 455],
             priceHigh24h: 465.00,
             priceLow24h: 440.00,
             priceLastUpdated: Date()
         )
     }
 
-    static var previews: some View {
-        PriceWidgetView(entry: PriceEntry(date: Date(), data: previewData))
-            .previewContext(WidgetPreviewContext(family: .systemSmall))
-            .previewDisplayName("Small")
-
-        PriceWidgetView(entry: PriceEntry(date: Date(), data: previewData))
-            .previewContext(WidgetPreviewContext(family: .systemMedium))
-            .previewDisplayName("Medium")
-
-        PriceWidgetView(entry: PriceEntry(date: Date(), data: previewData))
-            .previewContext(WidgetPreviewContext(family: .systemLarge))
-            .previewDisplayName("Large")
+    /// A day of 5-minute samples with an uneven walk, ending at 455.
+    static func series(count: Int = 288, step: TimeInterval = 300) -> WidgetPriceSeries {
+        let now = Date()
+        var price = 448.0
+        var prices: [Double] = []
+        for i in 0..<count {
+            price += sin(Double(i) * 0.37) * 1.6 + cos(Double(i) * 0.11) * 0.9
+            prices.append(price)
+        }
+        let shift = 455 - prices[prices.count - 1]
+        return WidgetPriceSeries(
+            times: (0..<count).map { now.addingTimeInterval(-Double(count - 1 - $0) * step) },
+            prices: prices.map { $0 + shift }
+        )
     }
+
+    static func entry(range: String = "1D") -> PriceEntry {
+        PriceEntry(date: Date(), data: data, range: range,
+                   series: range == "7D" ? series(count: 672, step: 900) : series())
+    }
+}
+
+#Preview("Small", as: .systemSmall) {
+    PriceWidget()
+} timeline: {
+    PricePreview.entry()
+}
+
+#Preview("Medium", as: .systemMedium) {
+    PriceWidget()
+} timeline: {
+    PricePreview.entry()
+    PricePreview.entry(range: "7D")
+}
+
+#Preview("Large", as: .systemLarge) {
+    PriceWidget()
+} timeline: {
+    PricePreview.entry()
+    PricePreview.entry(range: "7D")
 }

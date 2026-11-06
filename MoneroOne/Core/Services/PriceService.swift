@@ -419,7 +419,7 @@ class PriceService: ObservableObject {
             guard samples.count >= 2 else { return }
             chartDataCache[range] = samples
             chartDataTimestamps[range] = Date()
-            if range == "1D" {
+            if WidgetPriceCharts.ranges.contains(range) {
                 savePriceWidgetData()
             }
         } catch {
@@ -482,31 +482,22 @@ class PriceService: ObservableObject {
     /// every read; a cached domain went stale when the live tip or the
     /// currency changed.
     nonisolated static func chartYDomain(for values: [Double]) -> ClosedRange<Double> {
-        let finite = values.filter(\.isFinite)
-        guard let low = finite.min(), let high = finite.max() else { return 0...100 }
-        if high > low {
-            let padding = (high - low) * 0.05
-            return (low - padding)...(high + padding)
-        }
-        // Flat line: give it a band to sit in.
-        let padding = max(abs(low) * 0.05, 1)
-        return (low - padding)...(high + padding)
+        ChartYDomain.fitting(values)
     }
 
-    /// Sparkline for the price widget: half-hour slots ending now, each the
-    /// nearest real sample, so the widget's "one slot = 30 minutes" axis
-    /// labels hold. Leading slots with no sample nearby are dropped rather
-    /// than padded with a repeated value.
-    nonisolated static func widgetSparkline(from samples: [PriceDataPoint], rate: Double, now: Date, slots: Int = 48) -> [Double] {
-        let slotLength: TimeInterval = 30 * 60
-        let times = (0..<slots).map { now.addingTimeInterval(-Double(slots - 1 - $0) * slotLength) }
-        guard let firstCovered = times.firstIndex(where: { at in
-            samples.nearestByTimestamp(to: at, timestampKeyPath: \.timestamp)
-                .map { abs($0.timestamp.timeIntervalSince(at)) < slotLength / 2 } ?? false
-        }) else { return [] }
-        return times[firstCovered...].compactMap { at in
-            samples.nearestByTimestamp(to: at, timestampKeyPath: \.timestamp).map { $0.price * rate }
+    /// The price widgets' charts: each widget range as the app draws it
+    /// (every cached sample, then the live tip), converted at `rate`. Pure
+    /// so it can be tested. No resampling: the widget plots these samples at
+    /// their own times. A range with fewer than two samples is left out.
+    nonisolated static func widgetCharts(cache: [String: [PriceDataPoint]], liveTip: PriceDataPoint?,
+                                         rate: Double, currency: String) -> WidgetPriceCharts {
+        var series: [String: WidgetPriceSeries] = [:]
+        for range in WidgetPriceCharts.ranges {
+            let points = chartSeries(samples: cache[range] ?? [], liveTip: liveTip)
+            guard points.count >= 2 else { continue }
+            series[range] = WidgetPriceSeries(times: points.map(\.timestamp), prices: points.map { $0.price * rate })
         }
+        return WidgetPriceCharts(currency: currency, series: series)
     }
 
     var priceRange: (min: Double, max: Double)? {
@@ -529,17 +520,21 @@ class PriceService: ObservableObject {
         widgetData.priceCurrency = selectedCurrency
         widgetData.priceLastUpdated = lastUpdated
 
-        // Always use 24h (1D) chart data for widget sparkline
         let dayData = chartData(for: "1D")
         if !dayData.isEmpty {
-            let rate = usdToSelectedRate
-            widgetData.priceChartPoints = Self.widgetSparkline(from: dayData, rate: rate, now: Date())
-            // 24h high/low from every real sample, not the sparkline subset
-            let prices = dayData.map { $0.price * rate }
+            // 24h high/low from every real sample
+            let prices = dayData.map { $0.price * usdToSelectedRate }
             widgetData.priceHigh24h = prices.max()
             widgetData.priceLow24h = prices.min()
         }
 
+        }
+
+        // Every widget range, at their sample times. Only with a price: until
+        // the selected currency's quote arrives the rate is still USD's.
+        if xmrPrice != nil {
+            WidgetDataManager.shared.savePriceCharts(Self.widgetCharts(
+                cache: chartDataCache, liveTip: liveTip, rate: usdToSelectedRate, currency: selectedCurrency))
         }
 
         // Reload widget timelines

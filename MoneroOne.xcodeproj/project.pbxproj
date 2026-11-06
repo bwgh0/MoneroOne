@@ -152,6 +152,9 @@
 		FF659956FD9D9759B11F49F9 /* WidgetData.swift in Sources */ = {isa = PBXBuildFile; fileRef = B332C777DDD3D470FA081B35 /* WidgetData.swift */; };
 		64EEFAEFECDA4726A441CBD8 /* FiatCurrency.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3814BAB2E944A085268962 /* FiatCurrency.swift */; };
 		PRICEWIDGET1234567890ABCD /* PriceWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = PRICEWIDGETREF123456789A /* PriceWidget.swift */; };
+		WGT0AXES0000000000000002 /* ChartAxes.swift in Sources */ = {isa = PBXBuildFile; fileRef = WGT0AXES0000000000000001 /* ChartAxes.swift */; };
+		WGT0AXES0000000000000003 /* ChartAxes.swift in Sources */ = {isa = PBXBuildFile; fileRef = WGT0AXES0000000000000001 /* ChartAxes.swift */; };
+		WGT0INTENT00000000000002 /* WidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = WGT0INTENT00000000000001 /* WidgetIntents.swift */; };
 		XMRFORMAT123456789ABCDEF0 /* XMRFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = XMRFORMATREF12345678ABCD /* XMRFormatter.swift */; };
 		DEE91100000000000000B001 /* MoneroPaymentURI.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEE91100000000000000F001 /* MoneroPaymentURI.swift */; };
 		DEE91100000000000000B002 /* MoneroPaymentURITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEE91100000000000000F002 /* MoneroPaymentURITests.swift */; };
@@ -401,6 +404,8 @@
 		EF5F81340EF449388897BC2B /* PriceHistoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceHistoryService.swift; sourceTree = "<group>"; };
 		FF6022942E141D54562F131E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		PRICEWIDGETREF123456789A /* PriceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceWidget.swift; sourceTree = "<group>"; };
+		WGT0AXES0000000000000001 /* ChartAxes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartAxes.swift; sourceTree = "<group>"; };
+		WGT0INTENT00000000000001 /* WidgetIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetIntents.swift; sourceTree = "<group>"; };
 		XMRFORMATREF12345678ABCD /* XMRFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XMRFormatter.swift; sourceTree = "<group>"; };
 		DEE91100000000000000F001 /* MoneroPaymentURI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneroPaymentURI.swift; sourceTree = "<group>"; };
 		DEE91100000000000000F002 /* MoneroPaymentURITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneroPaymentURITests.swift; sourceTree = "<group>"; };
@@ -679,6 +684,7 @@
 				80E783520494A8A2ED1812BA /* MoneroOneWidgets.entitlements */,
 				DC58487C5764E22EA877B236 /* MoneroOneWidgetsBundle.swift */,
 				PRICEWIDGETREF123456789A /* PriceWidget.swift */,
+				WGT0INTENT00000000000001 /* WidgetIntents.swift */,
 				WIDGETPRIVACYREF123456AB /* PrivacyInfo.xcprivacy */,
 				5B6DB1BCF707C6A91E194AF5 /* SyncLiveActivity.swift */,
 				184E7EF5F71DC832F69F6207 /* TransactionsWidget.swift */,
@@ -881,6 +887,7 @@
 			isa = PBXGroup;
 			children = (
 				A733B636270D3215544068AE /* BrandColors.swift */,
+				WGT0AXES0000000000000001 /* ChartAxes.swift */,
 				EA3814BAB2E944A085268962 /* FiatCurrency.swift */,
 				258D3AE9C07684C76F5645BB /* GlassButtonStyle.swift */,
 				1472EECF60A5FACF05FB185C /* SyncActivityAttributes.swift */,
@@ -1178,6 +1185,8 @@ D4CA1886455E66B7BC4DD4A0 /* AmountFormattingTests.swift in Sources */,
 				1BA4AE0A0A268DE7F27D1308 /* GlassButtonStyle.swift in Sources */,
 				2DE69D71C831027842B0A4CA /* MoneroOneWidgetsBundle.swift in Sources */,
 				PRICEWIDGET1234567890ABCD /* PriceWidget.swift in Sources */,
+				WGT0AXES0000000000000002 /* ChartAxes.swift in Sources */,
+				WGT0INTENT00000000000002 /* WidgetIntents.swift in Sources */,
 				9B8891204A64866A6A3404D2 /* SyncActivityAttributes.swift in Sources */,
 				EC48D2094BD359C95BB6B08E /* SyncLiveActivity.swift in Sources */,
 				9292570B3B97ECD35363E7D2 /* TransactionsWidget.swift in Sources */,
@@ -1314,6 +1323,7 @@ BCEDC5F2AEF6B50AFDDF334D /* AddPriceAlertView.swift in Sources */,
 				B6CA1E6614A397E2BC1F155A /* WelcomeView.swift in Sources */,
 				B7E5A0C1D2F3A4B5C6D7E8F9 /* NeedsRestoreView.swift in Sources */,
 				FF659956FD9D9759B11F49F9 /* WidgetData.swift in Sources */,
+				WGT0AXES0000000000000003 /* ChartAxes.swift in Sources */,
 				64EEFAEFECDA4726A441CBD8 /* FiatCurrency.swift in Sources */,
 				F65EECC001BAE93898D97CB6 /* WidgetSettingsView.swift in Sources */,
 				XMRFORMAT123456789ABCDEF0 /* XMRFormatter.swift in Sources */,

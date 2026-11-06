@@ -53,8 +53,10 @@ enum SeedPhraseValidator {
         /// Every word is known but the phrase fails the checksum (or another
         /// check the native library runs).
         case invalid
-        /// A Polyseed with the encrypted (passphrase) feature bit.
-        case passphrase
+        /// A Polyseed with the encrypted (passphrase) feature bit. The words
+        /// are the list words, as `valid` gives them; they open a wallet only
+        /// after `SeedPassphraseDerivation` decrypts them.
+        case passphrase(ValidPhrase)
     }
 
     // MARK: - Normalization
@@ -283,10 +285,11 @@ enum SeedPhraseValidator {
             guard case .ok(language, indices, data) = PolyseedCodec.decode(words.joined(separator: " ")) else {
                 return .invalid
             }
+            let phrase = ValidPhrase(words: words, language: language, birthday: data.birthdayDate)
             if data.isEncrypted {
-                return .passphrase
+                return .passphrase(phrase)
             }
-            return .valid(ValidPhrase(words: words, language: language, birthday: data.birthdayDate))
+            return .valid(phrase)
         case .errLang:
             return .unknownWords(unknownPositions(tokens, format: .polyseed))
         case .errNumWords, .errChecksum, .errUnsupported, .errMultLang, .errNormalization:

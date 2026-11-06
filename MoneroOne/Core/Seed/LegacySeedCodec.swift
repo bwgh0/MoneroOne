@@ -143,6 +143,32 @@ enum LegacySeedCodec {
         return Int(crc32(trimmed) % UInt32(words.count))
     }
 
+    /// `words_to_bytes` for a valid 25-word phrase: the 32-byte key wallet2
+    /// reads from it, and the phrase's language. Each triple gives 4 bytes,
+    /// little-endian: `w1 + n*(((n - w1) + w2) % n) + n*n*(((n - w2) + w3) % n)`
+    /// in uint32 arithmetic. Nil when the phrase does not decode.
+    static func key(_ tokens: [String], lists: [LegacyWordlist] = SeedWordlists.legacy) -> (language: Int, key: [UInt8])? {
+        guard case .valid(let language, let words) = decode(tokens, lists: lists) else { return nil }
+        let list = lists[language]
+        let n = UInt32(list.words.count)
+        var indices: [UInt32] = []
+        indices.reserveCapacity(24)
+        for word in words.dropLast() {
+            guard let index = list.words.firstIndex(of: word) else { return nil }
+            indices.append(UInt32(index))
+        }
+        var key: [UInt8] = []
+        key.reserveCapacity(32)
+        for i in 0..<(indices.count / 3) {
+            let w1 = indices[i * 3]
+            let w2 = indices[i * 3 + 1]
+            let w3 = indices[i * 3 + 2]
+            let value = w1 &+ n &* (((n &- w1) &+ w2) % n) &+ n &* n &* (((n &- w2) &+ w3) % n)
+            key.append(contentsOf: [UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF), UInt8((value >> 16) & 0xFF), UInt8(value >> 24)])
+        }
+        return (language, key)
+    }
+
     /// Port of `bytes_to_words` for a 32-byte key (tests and golden vectors):
     /// 4 bytes -> 3 words, plus the checksum word.
     static func encode(_ key: [UInt8], list: LegacyWordlist) -> [String]? {

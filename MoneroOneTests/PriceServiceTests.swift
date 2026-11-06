@@ -442,21 +442,24 @@ final class PriceServiceTests: XCTestCase {
         XCTAssertEqual(PriceService.chartYDomain(for: []), 0...100)
     }
 
-    func testWidgetSparklineUsesRealSamplesAndEndsAtLatest() {
+    func testWidgetChartsKeepEverySampleAtItsTimeAndEndAtTheLiveTip() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let samples = (0..<289).map { i in
-            PriceDataPoint(timestamp: now.addingTimeInterval(-Double(288 - i) * 300), price: 500 + Double(i))
+        let day = (0..<289).map { i in
+            PriceDataPoint(timestamp: now.addingTimeInterval(-Double(288 - i) * 300 - 60), price: 500 + Double(i % 7))
         }
-        let line = PriceService.widgetSparkline(from: samples, rate: 2, now: now)
-        XCTAssertEqual(line.count, 48)
-        XCTAssertEqual(line.last, samples.last!.price * 2)
-        let allowed = Set(samples.map { $0.price * 2 })
-        XCTAssertTrue(line.allSatisfy { allowed.contains($0) }, "every value is a real sample")
-        XCTAssertEqual(line, line.sorted(), "rising input stays rising: no resampling artefacts")
+        let week = (0..<672).map { i in
+            PriceDataPoint(timestamp: now.addingTimeInterval(-Double(671 - i) * 900 - 60), price: 400 + Double(i % 11))
+        }
+        let tip = PriceDataPoint(timestamp: now, price: 510)
+        let charts = PriceService.widgetCharts(cache: ["1D": day, "7D": week, "All": day, "1Y": []],
+                                               liveTip: tip, rate: 2, currency: "eur")
 
-        // Only six hours of history: leading slots are dropped, not padded.
-        let short = Array(samples.suffix(73))
-        XCTAssertEqual(PriceService.widgetSparkline(from: short, rate: 1, now: now).count, 13)
+        XCTAssertEqual(charts.currency, "eur")
+        XCTAssertEqual(Set(charts.series.keys), ["1D", "7D"], "an empty range is left out; All is not a widget range")
+        let daySeries = try! XCTUnwrap(charts.series["1D"])
+        XCTAssertEqual(daySeries.times, day.map(\.timestamp) + [now], "every sample at its own time, then the live tip")
+        XCTAssertEqual(daySeries.prices, day.map { $0.price * 2 } + [1020], "values are converted, never resampled or smoothed")
+        XCTAssertEqual(charts.series["7D"]?.prices.count, 673)
     }
 
     // MARK: - Chart time axis

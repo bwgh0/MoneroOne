@@ -26,19 +26,19 @@ struct BalanceWidget: Widget {
 
 struct BalanceProvider: TimelineProvider {
     func placeholder(in context: Context) -> BalanceEntry {
-        BalanceEntry(date: Date(), data: WidgetDataManager.placeholder)
+        BalanceEntry(date: Date(), data: WidgetDataManager.placeholder, hidesAmounts: false)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (BalanceEntry) -> Void) {
         let data = WidgetDataManager.shared.load() ?? WidgetDataManager.placeholder
-        completion(BalanceEntry(date: Date(), data: data))
+        completion(BalanceEntry(date: Date(), data: data, hidesAmounts: WidgetPreferences.hidesAmounts))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BalanceEntry>) -> Void) {
         os_log("getTimeline called", log: widgetLog, type: .info)
         let data = WidgetDataManager.shared.load() ?? WidgetDataManager.placeholder
         os_log("Using data with isEnabled=%d", log: widgetLog, type: .info, data.isEnabled ? 1 : 0)
-        let entry = BalanceEntry(date: Date(), data: data)
+        let entry = BalanceEntry(date: Date(), data: data, hidesAmounts: WidgetPreferences.hidesAmounts)
 
         // Refresh every 15 minutes
         let nextUpdate = Calendar.current.date(byAdding: .minute, value: 15, to: Date())!
@@ -50,6 +50,8 @@ struct BalanceProvider: TimelineProvider {
 struct BalanceEntry: TimelineEntry {
     let date: Date
     let data: WidgetData
+    /// The eye button's state: the XMR and fiat amounts show as dots.
+    let hidesAmounts: Bool
 }
 
 struct BalanceWidgetView: View {
@@ -113,17 +115,23 @@ struct BalanceWidgetView: View {
 
             // Balance
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.data.balanceFormatted)
-                    .font(.system(.title3, design: .rounded).bold())
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(balanceText)
+                        .font(.system(.title3, design: .rounded).bold())
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+
+                    amountsButton
+                }
 
                 Text("XMR")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
 
-            if let fiat = entry.data.fiatBalance {
+            if let fiat = fiatText {
                 Text(fiat)
                     .font(.caption2)
                     .foregroundColor(.secondary)
@@ -167,17 +175,21 @@ struct BalanceWidgetView: View {
                 Spacer()
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.data.balanceFormatted)
-                        .font(.system(.title2, design: .rounded).bold())
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(balanceText)
+                            .font(.system(.title2, design: .rounded).bold())
+                            .minimumScaleFactor(0.5)
+                            .lineLimit(1)
+
+                        amountsButton
+                    }
 
                     HStack(spacing: 4) {
                         Text("XMR")
                             .font(.caption)
                             .foregroundColor(.secondary)
 
-                        if let fiat = entry.data.fiatBalance {
+                        if let fiat = fiatText {
                             Text("•")
                                 .foregroundColor(.secondary)
                             Text(fiat)
@@ -207,9 +219,37 @@ struct BalanceWidgetView: View {
                     .foregroundColor(.secondary)
                 Text(entry.data.lastUpdated, style: .relative)
                     .font(.system(size: 9))
+                    .multilineTextAlignment(.trailing)
                     .foregroundColor(.secondary)
             }
         }
+    }
+
+    // MARK: - Hidden amounts
+
+    private static let hiddenBalance = "••••••"
+    private static let hiddenFiat = "••••"
+
+    private var balanceText: String {
+        entry.hidesAmounts ? Self.hiddenBalance : entry.data.balanceFormatted
+    }
+
+    private var fiatText: String? {
+        guard let fiat = entry.data.fiatBalance else { return nil }
+        return entry.hidesAmounts ? Self.hiddenFiat : fiat
+    }
+
+    /// The eye: hides the XMR and fiat amounts, or shows them again.
+    private var amountsButton: some View {
+        Button(intent: ToggleAmountsIntent()) {
+            Image(systemName: entry.hidesAmounts ? "eye.slash" : "eye")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.hidesAmounts ? Text("Show amounts") : Text("Hide amounts"))
     }
 
     private var statusColor: Color {
@@ -221,11 +261,26 @@ struct BalanceWidgetView: View {
     }
 }
 
-struct BalanceWidget_Previews: PreviewProvider {
-    static var previews: some View {
-        BalanceWidgetView(entry: BalanceEntry(date: Date(), data: WidgetDataManager.placeholder))
-            .previewContext(WidgetPreviewContext(family: .systemSmall))
-        BalanceWidgetView(entry: BalanceEntry(date: Date(), data: WidgetDataManager.placeholder))
-            .previewContext(WidgetPreviewContext(family: .systemMedium))
+// MARK: - Previews
+
+private enum BalancePreview {
+    /// Sample data for previews only.
+    static var data: WidgetData {
+        WidgetData(balance: 12.3456, balanceFormatted: "12.3456", fiatBalance: "$5,617.25",
+                   syncStatus: .synced, lastUpdated: Date(), isEnabled: true)
     }
+}
+
+#Preview("Small", as: .systemSmall) {
+    BalanceWidget()
+} timeline: {
+    BalanceEntry(date: Date(), data: BalancePreview.data, hidesAmounts: false)
+    BalanceEntry(date: Date(), data: BalancePreview.data, hidesAmounts: true)
+}
+
+#Preview("Medium", as: .systemMedium) {
+    BalanceWidget()
+} timeline: {
+    BalanceEntry(date: Date(), data: BalancePreview.data, hidesAmounts: false)
+    BalanceEntry(date: Date(), data: BalancePreview.data, hidesAmounts: true)
 }

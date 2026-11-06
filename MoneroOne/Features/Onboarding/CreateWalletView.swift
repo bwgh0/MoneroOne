@@ -14,7 +14,13 @@ struct CreateWalletView: View {
     @State private var walletName: String = ""
     @State private var walletEmoji: String = "\u{1F4B0}"
 
+    /// The words the user writes down.
     @State private var mnemonic: [String] = []
+    /// With a passphrase: the wallet's own seed (`SeedPassphraseDerivation`).
+    @State private var walletMnemonic: [String]?
+    @State private var usePassphrase = false
+    @State private var passphrase = ""
+    @State private var confirmPassphrase = ""
     @State private var showSeedPhrase = false
     @State private var confirmed = false
     @State private var pin = ""
@@ -97,6 +103,7 @@ struct CreateWalletView: View {
     }
 
     private var seedTypeView: some View {
+        ScrollView {
         VStack(spacing: 24) {
             Text("Choose Seed Format")
                 .font(.headline)
@@ -120,8 +127,16 @@ struct CreateWalletView: View {
             }
             .padding(.horizontal, 4)
 
+            PassphraseSection(
+                isOn: $usePassphrase,
+                passphrase: $passphrase,
+                confirmation: $confirmPassphrase,
+                idPrefix: "create"
+            )
+            .padding(.horizontal, 4)
+
             Button {
-                mnemonic = walletManager.generateNewWallet(type: selectedSeedType)
+                guard makeSeed() else { return }
                 if isAddingWallet, let existingPin = existingPin {
                     pin = existingPin
                     step = .showSeed
@@ -135,17 +150,51 @@ struct CreateWalletView: View {
                     Image(systemName: "arrow.right")
                         .font(.callout.weight(.semibold))
                 }
-                .foregroundStyle(Color.brand)
+                .foregroundStyle(canContinueSeedType ? Color.brand : Color.gray)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
             }
             .glassButtonStyle()
+            .disabled(!canContinueSeedType)
             .accessibilityLabel("Continue")
             .accessibilityHint("Double tap to proceed with \(selectedSeedType == .polyseed ? "Polyseed" : String(localized: "Standard", comment: "Seed format: 24-word BIP39")) seed format")
             .accessibilityIdentifier("create.seedType.continueButton")
             .padding(.horizontal)
+        }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+    }
 
-            Spacer()
+    /// Without a passphrase, always. With one: typed twice the same, under
+    /// the cap.
+    private var canContinueSeedType: Bool {
+        guard usePassphrase else { return true }
+        return !passphrase.isEmpty && passphrase == confirmPassphrase
+            && !SeedPassphraseDerivation.isTooLong(passphrase)
+    }
+
+    /// Makes the words. With a passphrase, the user writes down the words
+    /// `SeedPassphraseDerivation.create` gives and the wallet is its seed.
+    private func makeSeed() -> Bool {
+        let words = walletManager.generateNewWallet(type: selectedSeedType)
+        guard usePassphrase else {
+            mnemonic = words
+            walletMnemonic = nil
+            return true
+        }
+        do {
+            let created = try SeedPassphraseDerivation.create(words: words, passphrase: passphrase)
+            mnemonic = created.displayWords
+            walletMnemonic = created.walletWords
+            // Never kept: the user holds it from here on.
+            passphrase = ""
+            confirmPassphrase = ""
+            return true
+        } catch {
+            errorMessage = nil
+            showErrorAlert = true
+            return false
         }
     }
 
@@ -292,6 +341,14 @@ struct CreateWalletView: View {
 
             SeedPhraseView(words: mnemonic)
                 .padding()
+
+            if walletMnemonic != nil {
+                Text("This wallet also needs its passphrase.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
 
             Button {
                 // Expiring, device-local copy: this screen had no clear task
@@ -470,7 +527,14 @@ struct CreateWalletView: View {
 
                 let name = walletName.trimmingCharacters(in: .whitespaces).isEmpty ? WalletStore().nextWalletName(existing: walletManager.wallets) : walletName.trimmingCharacters(in: .whitespaces)
                 let emoji = walletEmoji
-                try walletManager.addWallet(name: name, emoji: emoji, mnemonic: mnemonic, pin: pin, restoreHeight: chainHeight)
+                try walletManager.addWallet(
+                    name: name,
+                    emoji: emoji,
+                    mnemonic: walletMnemonic ?? mnemonic,
+                    pin: pin,
+                    restoreHeight: chainHeight,
+                    displayMnemonic: walletMnemonic == nil ? nil : mnemonic
+                )
                 // A new wallet: its first payment gets the bigger Money arrives.
                 if let walletId = walletManager.activeWallet?.id {
                     MoneyArrivalStore().markFirstPaymentEligible(walletId: walletId)

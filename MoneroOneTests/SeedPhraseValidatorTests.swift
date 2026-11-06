@@ -115,7 +115,10 @@ final class SeedPhraseValidatorTests: XCTestCase {
         seed.features = PolyseedCodec.encryptedMask
         let list = SeedWordlists.polyseed[SeedWordlists.polyseedEnglishIndex]
         let words = PolyseedCodec.encode(seed).map { list.words[$0] }
-        XCTAssertEqual(SeedPhraseValidator.validate(words, format: .polyseed), .passphrase)
+        XCTAssertEqual(
+            SeedPhraseValidator.validate(words, format: .polyseed),
+            .passphrase(.init(words: words, language: SeedWordlists.polyseedEnglishIndex, birthday: seed.birthdayDate))
+        )
 
         seed.features = 1
         let reserved = PolyseedCodec.encode(seed).map { list.words[$0] }

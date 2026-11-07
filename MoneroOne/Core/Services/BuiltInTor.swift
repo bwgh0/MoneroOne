@@ -151,6 +151,24 @@ enum TorControl {
     static func circuitEstablished(from line: String) -> Bool {
         line.trimmingCharacters(in: .whitespaces) == "status/circuit-established=1"
     }
+
+    /// True when the lines of tor's reply to `GETINFO circuit-status` have
+    /// an open (BUILT) circuit to an exit: purpose GENERAL or a linked
+    /// conflux set, and not an internal or one-hop circuit. Onion-service
+    /// circuits, circuits that wait for a better guard (GUARD_WAIT) and
+    /// circuits still in their build do not count. Tor sends one circuit as
+    /// `circuit-status=<circuit>`, and more as a data block that starts
+    /// with `circuit-status=`.
+    static func exitCircuitOpen(inCircuitStatus lines: [String]) -> Bool {
+        lines.contains { line in
+            var text = Substring(line.trimmingCharacters(in: .whitespaces))
+            if text.hasPrefix("circuit-status=") { text = text.dropFirst("circuit-status=".count) }
+            let fields = text.split(separator: " ")
+            guard fields.count >= 3, fields[1] == "BUILT" else { return false }
+            return fields.contains { $0 == "PURPOSE=GENERAL" || $0 == "PURPOSE=CONFLUX_LINKED" }
+                && !fields.contains { $0.hasPrefix("BUILD_FLAGS=") && ($0.contains("IS_INTERNAL") || $0.contains("ONEHOP_TUNNEL")) }
+        }
+    }
 }
 
 /// Splits the bytes of a control connection into replies and events.
@@ -315,17 +333,23 @@ protocol TorEngine: AnyObject {
 
 /// Tor in this process, through the tor_api.h functions of TorKit.
 ///
-/// `.ready` needs bootstrap 100 and a circuit (`status/circuit-established`).
-/// Tor's bootstrap stays at 100 after its network was off and on: only the
-/// circuit shows that tor works again. Tor clears it when its network goes
-/// off and sets it once it has built a new circuit. With no circuit
-/// `nudgeAfter` after network on, tor's network goes off and on once more,
-/// as a user toggle does, and again after each further `nudgeAfter`.
+/// `.ready` needs bootstrap 100, a circuit (`status/circuit-established`)
+/// and an open exit circuit (`circuit-status`). Tor's bootstrap stays at
+/// 100 after its network was off and on: only the circuit shows that tor
+/// works again. Tor clears it when its network goes off and sets it once it
+/// has built a new circuit, an onion-service circuit too. So it alone can
+/// say yes while no wallet connection can go out: when tor's first
+/// connections after on fail, tor marks its main guards down and holds
+/// every exit circuit behind the open onion-service circuit (Android, F2).
+/// With no exit circuit `nudgeAfter` after network on, tor's network goes
+/// off and on once more, as a user toggle does, and again after each
+/// further `nudgeAfter`. Off closes every circuit, so tor starts again.
 final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
     /// The time between two circuit checks.
     static let circuitPoll: Duration = .milliseconds(500)
-    /// After this long with no circuit, tor's network goes off and on again.
-    /// A slow guard can otherwise hold tor without a circuit for minutes.
+    /// After this long with no exit circuit, tor's network goes off and on
+    /// again. A slow guard, or main guards marked down after failed first
+    /// connections, can otherwise hold tor without one for minutes.
     static let nudgeAfter: Duration = .seconds(30)
 
     private let circuitPoll: Duration
@@ -431,10 +455,15 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
 
     /// The first line of tor's reply to `GETINFO key`, or nil.
     func getInfo(_ key: String, reply: @escaping @Sendable (String?) -> Void) {
+        getInfoLines(key) { reply($0?.first) }
+    }
+
+    /// Every line of tor's reply to `GETINFO key`, or nil.
+    func getInfoLines(_ key: String, reply: @escaping @Sendable ([String]?) -> Void) {
         let control = lock.withLock { self.control }
         guard let control else { return reply(nil) }
         control.send("GETINFO \(key)") { message in
-            reply(message.flatMap { $0.code == 250 ? $0.lines.first : nil })
+            reply(message.flatMap { $0.code == 250 ? $0.lines : nil })
         }
     }
 
@@ -459,14 +488,29 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
         if state.check { checkCircuit(epoch: epoch) }
     }
 
-    /// Asks tor for its circuit until it has one, then for its SOCKS
-    /// listener. It stops when the network changes (a new epoch).
+    /// Asks tor for its circuit and an open exit circuit until it has
+    /// both, then for its SOCKS listener. It stops when the network changes
+    /// (a new epoch).
     private func checkCircuit(epoch: Int) {
         guard let control = lock.withLock({ epoch == self.epoch ? self.control : nil }) else { return }
         control.send("GETINFO status/circuit-established") { [weak self] reply in
             // Nil: the connection closed, and `.exited` follows.
             guard let self, let reply else { return }
             if reply.code == 250, let line = reply.lines.first, TorControl.circuitEstablished(from: line) {
+                checkExitCircuit(epoch: epoch)
+            } else {
+                waitForCircuit(epoch: epoch)
+            }
+        }
+    }
+
+    /// Circuit-established is 1. Ready also needs an open circuit that can
+    /// carry the wallet's connections out to the internet.
+    private func checkExitCircuit(epoch: Int) {
+        guard let control = lock.withLock({ epoch == self.epoch ? self.control : nil }) else { return }
+        control.send("GETINFO circuit-status") { [weak self] reply in
+            guard let self, let reply else { return }
+            if reply.code == 250, TorControl.exitCircuitOpen(inCircuitStatus: reply.lines) {
                 askForListener(epoch: epoch)
             } else {
                 waitForCircuit(epoch: epoch)
@@ -485,7 +529,7 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
         guard let state else { return }
         if let control = state.control, let waited = state.waited {
             let seconds = Double(waited.components.seconds) + Double(waited.components.attoseconds) / 1e18
-            DiagnosticLog.shared.log(String(format: "Tor: no circuit after %.0f s, network off and on", seconds))
+            DiagnosticLog.shared.log(String(format: "Tor: no exit circuit after %.0f s, network off and on", seconds))
             control.send("SETCONF DisableNetwork=1")
             control.send("SETCONF DisableNetwork=0")
         }

@@ -410,6 +410,123 @@ final class BuiltInTorTests: XCTestCase {
         XCTAssertEqual(control.count("GETINFO status/circuit-established"), checks, "Checks stop at Ready")
     }
 
+    // MARK: Ready needs an open exit circuit
+
+    private static let g = "$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA~guard"
+    private static let m = "$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB~middle"
+    private static let x = "$CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC~exit"
+    private static let path = "\(g),\(m),\(x)"
+    static let builtGeneral = "1375 BUILT \(path) BUILD_FLAGS=NEED_CAPACITY PURPOSE=GENERAL TIME_CREATED=2026-11-06T22:46:11.777209"
+    static let builtConfluxLinked = "13 BUILT \(path) BUILD_FLAGS=NEED_CAPACITY,NEED_UPTIME PURPOSE=CONFLUX_LINKED CONFLUX_ID=2BDC"
+    /// Cycle 12 of the Android F2 run: circuit-established=1, but only an
+    /// onion-service circuit was open and every exit circuit waited for a
+    /// better guard. No wallet connection could go out.
+    static let noExit = [
+        "20 BUILT \(path) BUILD_FLAGS=IS_INTERNAL,NEED_CAPACITY,NEED_UPTIME PURPOSE=HS_CLIENT_REND HS_STATE=HSCR_JOINED",
+        "21 GUARD_WAIT \(path) BUILD_FLAGS=NEED_CAPACITY PURPOSE=GENERAL",
+        "22 GUARD_WAIT \(path) BUILD_FLAGS=NEED_CAPACITY PURPOSE=MEASURE_TIMEOUT",
+        "23 EXTENDED \(g),\(m) BUILD_FLAGS=NEED_CAPACITY PURPOSE=GENERAL",
+        "24 BUILT \(path) BUILD_FLAGS=NEED_CAPACITY,NEED_UPTIME PURPOSE=CONFLUX_UNLINKED CONFLUX_ID=2BDC",
+        "25 BUILT \(path) BUILD_FLAGS=IS_INTERNAL,NEED_CAPACITY PURPOSE=GENERAL",
+        "26 BUILT \(g) BUILD_FLAGS=ONEHOP_TUNNEL,IS_INTERNAL,NEED_CAPACITY PURPOSE=GENERAL",
+        "27 LAUNCHED BUILD_FLAGS=NEED_CAPACITY PURPOSE=GENERAL",
+    ]
+
+    func testExitCircuitParse() {
+        // One circuit comes on the first line, after "circuit-status=".
+        XCTAssertTrue(TorControl.exitCircuitOpen(inCircuitStatus: ["circuit-status=\(Self.builtGeneral)", "OK"]))
+        XCTAssertTrue(TorControl.exitCircuitOpen(inCircuitStatus: ["circuit-status=\(Self.builtConfluxLinked)", "OK"]))
+        // More come as a data block, through the parser as from tor.
+        var parser = TorControlParser()
+        let block = (["250+circuit-status="] + Self.noExit + [Self.builtConfluxLinked, ".", "250 OK", ""]).joined(separator: "\r\n")
+        let messages = parser.feed(Data(block.utf8))
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertTrue(TorControl.exitCircuitOpen(inCircuitStatus: messages[0].lines))
+
+        XCTAssertFalse(TorControl.exitCircuitOpen(inCircuitStatus: ["circuit-status="] + Self.noExit + ["OK"]))
+        for line in Self.noExit {
+            XCTAssertFalse(TorControl.exitCircuitOpen(inCircuitStatus: ["circuit-status=\(line)", "OK"]), line)
+        }
+        XCTAssertFalse(TorControl.exitCircuitOpen(inCircuitStatus: ["circuit-status=", "OK"]))
+        XCTAssertFalse(TorControl.exitCircuitOpen(inCircuitStatus: []))
+    }
+
+    /// Circuit-established=1 from an onion-service circuit alone is not
+    /// Ready. A BUILT GENERAL circuit then makes it Ready.
+    func testAnOnionServiceCircuitAloneIsNotReady() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .seconds(60))
+        engine.attach(control: control) { events.append($0) }
+        control.circuit = true
+        control.circuits = Self.noExit
+        engine.askBootstrapPhase()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(events.readyCount, 0, "No Ready with only an onion-service circuit open")
+        XCTAssertGreaterThan(control.count("GETINFO circuit-status"), 3, "It keeps checking")
+        XCTAssertEqual(control.count("GETINFO net/listeners/socks"), 0)
+
+        control.circuits = Self.noExit + [Self.builtGeneral]
+        try await waitUntil { events.readyCount == 1 }
+        XCTAssertEqual(events.all.last, .ready(Self.proxy(45678)))
+        let checks = control.count("GETINFO circuit-status")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(control.count("GETINFO circuit-status"), checks, "Checks stop at Ready")
+        XCTAssertEqual(control.count("SETCONF DisableNetwork=1"), 0)
+    }
+
+    func testABuiltGeneralCircuitIsReady() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .seconds(60))
+        engine.attach(control: control) { events.append($0) }
+        control.circuit = true
+        control.circuits = [Self.builtGeneral]
+        engine.askBootstrapPhase()
+        try await waitUntil { events.readyCount == 1 }
+        XCTAssertEqual(events.all.last, .ready(Self.proxy(45678)))
+        XCTAssertEqual(control.count("GETINFO circuit-status"), 1)
+    }
+
+    func testALinkedConfluxSetIsReady() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .seconds(60))
+        engine.attach(control: control) { events.append($0) }
+        control.circuit = true
+        control.circuits = Self.noExit + [Self.builtConfluxLinked]
+        engine.askBootstrapPhase()
+        try await waitUntil { events.readyCount == 1 }
+        XCTAssertEqual(events.all.last, .ready(Self.proxy(45678)))
+    }
+
+    /// As tor after its main guards were marked down at an on: no exit
+    /// circuit until an off. After nudgeAfter, one off and on heals it.
+    func testNoExitCircuitAfterNudgeAfterTurnsTheNetworkOffAndOn() async throws {
+        let control = FakeTorControl()
+        let events = EventLog()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .milliseconds(300))
+        engine.attach(control: control) { events.append($0) }
+        control.circuit = true
+        engine.askBootstrapPhase()
+        try await waitUntil { events.readyCount == 1 }
+
+        engine.setNetwork(enabled: false)
+        control.stuck = true
+        let on = ContinuousClock.now
+        engine.setNetwork(enabled: true)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(events.readyCount, 1, "Not Ready while stuck")
+        XCTAssertEqual(control.count("SETCONF DisableNetwork=1"), 1, "No nudge before nudgeAfter")
+
+        try await waitUntil { events.readyCount == 2 }
+        XCTAssertGreaterThanOrEqual(on.duration(to: .now), .milliseconds(300), "Ready only after the nudge")
+        XCTAssertEqual(control.commands.filter { $0.hasPrefix("SETCONF") },
+                       ["SETCONF DisableNetwork=1", "SETCONF DisableNetwork=0",
+                        "SETCONF DisableNetwork=1", "SETCONF DisableNetwork=0"], "One nudge")
+        XCTAssertFalse(control.stuck)
+    }
+
     /// With no circuit after nudgeAfter, tor's network goes off and on once
     /// more, then again after each further nudgeAfter.
     func testNoCircuitTurnsTheNetworkOffAndOnAgain() async throws {
@@ -528,6 +645,8 @@ final class BuiltInTorTests: XCTestCase {
         let firstReady = firstStart.duration(to: .now)
         let firstCircuit = await circuitEstablished(engine)
         XCTAssertTrue(firstCircuit, "Ready at the first start comes with a circuit")
+        let firstExit = await exitCircuitOpen(engine)
+        XCTAssertTrue(firstExit, "Ready at the first start comes with an open exit circuit")
 
         // Off and on: tor's bootstrap stays at 100, but its circuit is gone.
         engine.setNetwork(enabled: false)
@@ -540,8 +659,10 @@ final class BuiltInTorTests: XCTestCase {
         let readyAgain = try await waitForReady(events, after: before, timeout: .seconds(90))
         let readyAfter = on.duration(to: .now)
         let readyCircuit = await circuitEstablished(engine)
+        let readyExit = await exitCircuitOpen(engine)
         XCTAssertTrue(readyAgain, "Ready after network on")
         XCTAssertTrue(readyCircuit, "Ready after network on comes only with a new circuit")
+        XCTAssertTrue(readyExit, "Ready after network on comes only with an open exit circuit")
         // When the circuit came, for the log.
         var circuitAfter = readyCircuit ? readyAfter : nil
         let circuitDeadline = ContinuousClock.now + .seconds(60)
@@ -567,6 +688,14 @@ final class BuiltInTorTests: XCTestCase {
         return false
     }
 
+    private func exitCircuitOpen(_ engine: EmbeddedTorEngine) async -> Bool {
+        await withCheckedContinuation { continuation in
+            engine.getInfoLines("circuit-status") { lines in
+                continuation.resume(returning: lines.map(TorControl.exitCircuitOpen(inCircuitStatus:)) ?? false)
+            }
+        }
+    }
+
     private func circuitEstablished(_ engine: EmbeddedTorEngine) async -> Bool {
         await withCheckedContinuation { continuation in
             engine.getInfo("status/circuit-established") { line in
@@ -587,6 +716,10 @@ private final class EventLog: @unchecked Sendable {
 /// A control port that answers as tor does: bootstrap 100, the circuit
 /// the test sets, and a SOCKS listener. `hold` keeps the replies until
 /// `releaseHeld`; `holdListener` keeps only the listener reply.
+/// `circuits` sets the circuit-status list; nil gives one BUILT GENERAL
+/// circuit while `circuit` is true. `stuck` lists only circuits with no
+/// exit until the next network off, as tor after its main guards were
+/// marked down.
 private final class FakeTorControl: TorControlChannel, @unchecked Sendable {
     private let lock = NSLock()
     private var sent: [String] = []
@@ -594,6 +727,17 @@ private final class FakeTorControl: TorControlChannel, @unchecked Sendable {
     private var _circuit = false
     private var _hold = false
     private var _holdListener = false
+    private var _circuits: [String]?
+    private var _stuck = false
+
+    var circuits: [String]? {
+        get { lock.withLock { _circuits } }
+        set { lock.withLock { _circuits = newValue } }
+    }
+    var stuck: Bool {
+        get { lock.withLock { _stuck } }
+        set { lock.withLock { _stuck = newValue } }
+    }
 
     var circuit: Bool {
         get { lock.withLock { _circuit } }
@@ -620,6 +764,14 @@ private final class FakeTorControl: TorControlChannel, @unchecked Sendable {
                 message = TorControlMessage(code: 250, lines: [#"status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY="Done""#, "OK"])
             case "GETINFO status/circuit-established":
                 message = TorControlMessage(code: 250, lines: ["status/circuit-established=\(_circuit ? 1 : 0)", "OK"])
+            case "GETINFO circuit-status":
+                let list = _stuck ? BuiltInTorTests.noExit
+                    : _circuits ?? (_circuit ? [BuiltInTorTests.builtGeneral] : [])
+                message = TorControlMessage(code: 250, lines: list.count == 1
+                    ? ["circuit-status=\(list[0])", "OK"] : ["circuit-status="] + list + ["OK"])
+            case "SETCONF DisableNetwork=1":
+                _stuck = false
+                message = TorControlMessage(code: 250, lines: ["OK"])
             case "GETINFO net/listeners/socks":
                 message = TorControlMessage(code: 250, lines: [#"net/listeners/socks="127.0.0.1:45678""#, "OK"])
             default:

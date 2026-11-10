@@ -233,13 +233,10 @@ struct MoneroOneApp: App {
             // Trigger sync refresh when returning to foreground
             if walletManager.isUnlocked {
                 logger.info("App became active, resuming sync and triggering refresh")
-                walletManager.resumeSync()
-                Task {
-                    await walletManager.refresh()
-                }
             } else {
                 logger.info("App became active but wallet is locked, skipping refresh")
             }
+            walletManager.appDidBecomeActive()
         @unknown default:
             break
         }

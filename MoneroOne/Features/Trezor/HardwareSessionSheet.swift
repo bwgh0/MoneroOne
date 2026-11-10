@@ -318,10 +318,12 @@ struct HardwareSessionSheet: View {
 
     private func failureContent(message: String) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.circle.fill")
+            // A send that may have gone out: its outcome is unknown, so a
+            // yellow caution triangle in place of the red error circle.
+            Image(systemName: failureMayHaveSent ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill")
                 .font(.system(size: 48))
-                .foregroundStyle(.red)
-            Text("Couldn't complete")
+                .foregroundStyle(failureMayHaveSent ? Color.yellow : Color.red)
+            Text(failureMayHaveSent ? WalletManager.sendStatusUnknownTitle : String(localized: "Couldn't complete"))
                 .font(.headline)
             Text(message)
                 .font(.subheadline)
@@ -358,13 +360,14 @@ struct HardwareSessionSheet: View {
                     .padding(.vertical, 16)
             }
             .glassButtonStyle()
-        case .failed where !offersTryAgain:
-            // A payment link's funding has one attempt: no Try Again.
+        case .failed where !offersTryAgain || failureMayHaveSent:
+            // A payment link's funding has one attempt, and a send that may
+            // have reached the network could pay twice: no Try Again.
             Button {
                 walletManager.resetHardwareSessionState()
                 dismiss()
             } label: {
-                Text("Cancel")
+                Text(failureMayHaveSent ? String(localized: "Close") : String(localized: "Cancel"))
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity)
@@ -411,6 +414,16 @@ struct HardwareSessionSheet: View {
                     .padding(.vertical, 12)
             }
         }
+    }
+
+    /// The failed send may have reached the network.
+    private var failureMayHaveSent: Bool {
+        Self.failureMayHaveSent(walletManager.lastHardwareSessionOutcome)
+    }
+
+    nonisolated static func failureMayHaveSent(_ outcome: WalletManager.HardwareSessionOutcome?) -> Bool {
+        if case .failed(_, true) = outcome { return true }
+        return false
     }
 
     private var offersTryAgain: Bool {

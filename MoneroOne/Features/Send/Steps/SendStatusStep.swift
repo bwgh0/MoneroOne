@@ -97,10 +97,11 @@ struct SendStatusStep: View {
                 }
                 .transition(.identity)
 
-            case .error:
-                Image(systemName: "xmark.circle.fill")
+            case .error(_, let mayHaveSent):
+                let look = Self.errorLook(mayHaveSent: mayHaveSent)
+                Image(systemName: look.symbol)
                     .font(.system(size: 80))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(look.tint)
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
 
             default:
@@ -126,8 +127,8 @@ struct SendStatusStep: View {
             case .success(let txHash):
                 successText(txHash: txHash)
 
-            case .error(let message):
-                errorText(message: message)
+            case .error(let message, let mayHaveSent):
+                errorText(message: message, mayHaveSent: mayHaveSent)
                     .opacity(showContent ? 1 : 0)
 
             default:
@@ -183,11 +184,27 @@ struct SendStatusStep: View {
         .accessibilityHint("Copies the full transaction ID to clipboard")
     }
 
-    private func errorText(message: String) -> some View {
+    /// The error screen's glyph and title color. A send that may have gone
+    /// out has an unknown outcome, not a failure: a yellow caution triangle
+    /// and a title in the label color (brand: text next to a caution glyph
+    /// stays in the label color). A failure keeps the red mark and title.
+    struct ErrorLook: Equatable {
+        let symbol: String
+        let tint: Color
+        let titleColor: Color
+    }
+
+    nonisolated static func errorLook(mayHaveSent: Bool) -> ErrorLook {
+        mayHaveSent
+            ? ErrorLook(symbol: "exclamationmark.triangle.fill", tint: .yellow, titleColor: .primary)
+            : ErrorLook(symbol: "xmark.circle.fill", tint: .red, titleColor: .red)
+    }
+
+    private func errorText(message: String, mayHaveSent: Bool) -> some View {
         VStack(spacing: 12) {
-            Text("Transaction Failed")
+            Text(mayHaveSent ? WalletManager.sendStatusUnknownTitle : String(localized: "Transaction Failed"))
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(.red)
+                .foregroundStyle(Self.errorLook(mayHaveSent: mayHaveSent).titleColor)
 
             Text(message)
                 .font(.subheadline)
@@ -229,9 +246,16 @@ struct SendStatusStep: View {
         }
     }
 
+    /// A send that may have reached the network offers no retry: a second
+    /// send could pay twice.
+    nonisolated static func offersRetry(_ phase: SendFlowPhase, canRetry: Bool) -> Bool {
+        guard canRetry, case .error(_, let mayHaveSent) = phase else { return false }
+        return !mayHaveSent
+    }
+
     @ViewBuilder
     private var errorButtons: some View {
-        if canRetry {
+        if Self.offersRetry(phase, canRetry: canRetry) {
             Button(action: onRetry) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.clockwise")

@@ -2760,3 +2760,76 @@ private enum DeviceLocale {
 private final class DeviceLocaleHook: NSObject {
     @objc class func overriddenLocale() -> Locale { DeviceLocale.override }
 }
+
+// MARK: - Send: why Continue is off
+
+/// Continue on the Send amount stays gray when the amount is more than
+/// Available. One line under the amount says why: more than the wallet has,
+/// or funds that are still locked (and when they unlock, when known).
+@MainActor
+final class SendBlockedReasonTests: XCTestCase {
+
+    private func reason(_ amount: String?, unlocked: Decimal, balance: Decimal, minutes: Int? = nil) -> SendAmountStep.BlockedReason? {
+        SendAmountStep.blockedReason(amount: amount.flatMap { Decimal(string: $0) }, unlocked: unlocked, balance: balance, unlockMinutes: minutes)
+    }
+
+    private func tx(_ id: String, confirmations: Int?, height: UInt64?, status: MoneroTransaction.TransactionStatus = .confirmed) -> MoneroTransaction {
+        MoneroTransaction(id: id, type: .incoming, amount: 1, fee: 0, address: "", timestamp: Date(),
+                          confirmations: confirmations, status: status, memo: nil, blockHeight: height)
+    }
+
+    func testNoLineWhileTheAmountCanGo() {
+        XCTAssertNil(reason(nil, unlocked: 2, balance: 3))
+        XCTAssertNil(reason("", unlocked: 2, balance: 3))
+        XCTAssertNil(reason("0", unlocked: 2, balance: 3))
+        XCTAssertNil(reason("1.5", unlocked: 2, balance: 3))
+        XCTAssertNil(reason("2", unlocked: 2, balance: 3), "All of Available can go")
+        XCTAssertNil(reason("0", unlocked: 0, balance: 0))
+    }
+
+    func testAmountAboveTheBalance() {
+        XCTAssertEqual(reason("3.01", unlocked: 2, balance: 3), .aboveAvailable)
+        XCTAssertEqual(reason("1", unlocked: 0, balance: 0), .aboveAvailable)
+        XCTAssertEqual(reason("2.5", unlocked: 2, balance: 2), .aboveAvailable, "Nothing is locked")
+    }
+
+    func testAmountThatWaitsOnLockedFunds() {
+        XCTAssertEqual(reason("2.5", unlocked: 2, balance: 3), .locked(minutes: nil))
+        XCTAssertEqual(reason("3", unlocked: 2, balance: 3, minutes: 14), .locked(minutes: 14))
+        XCTAssertEqual(reason("0.5", unlocked: 0, balance: 1, minutes: 20), .locked(minutes: 20), "All funds locked")
+    }
+
+    /// A hardware wallet's balance can read lower than Available for a
+    /// moment; the amount is then more than the wallet has.
+    func testBalanceBelowAvailableCountsAsAvailable() {
+        XCTAssertEqual(reason("2.5", unlocked: 2, balance: 1), .aboveAvailable)
+    }
+
+    func testUnlockMinutesFromTheLastLockedTransaction() {
+        let daemonHeight: UInt64 = 1_000
+        let transactions = [
+            tx("old", confirmations: 500, height: 500),
+            tx("seven", confirmations: 7, height: 993),
+            tx("three", confirmations: 3, height: 997),
+        ]
+        XCTAssertEqual(SendAmountStep.unlockMinutes(for: transactions, daemonHeight: daemonHeight), 14, "7 blocks at about 2 minutes")
+    }
+
+    func testUnlockMinutesCountsNewBlocks() {
+        // The kit reported 3 confirmations; the daemon is 5 blocks further.
+        let transactions = [tx("a", confirmations: 3, height: 995)]
+        XCTAssertEqual(SendAmountStep.unlockMinutes(for: transactions, daemonHeight: 1_000), 10)
+    }
+
+    func testPendingTransactionUnlocksInAbout20Minutes() {
+        let transactions = [tx("pool", confirmations: 0, height: nil, status: .pending)]
+        XCTAssertEqual(SendAmountStep.unlockMinutes(for: transactions, daemonHeight: 1_000), 20)
+    }
+
+    func testNoMinutesWithoutALockedTransaction() {
+        XCTAssertNil(SendAmountStep.unlockMinutes(for: [], daemonHeight: 1_000))
+        XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("done", confirmations: 10, height: 990)], daemonHeight: 1_000))
+        XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("loading", confirmations: nil, height: nil)], daemonHeight: 1_000))
+        XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("failed", confirmations: 0, height: nil, status: .failed)], daemonHeight: 1_000))
+    }
+}

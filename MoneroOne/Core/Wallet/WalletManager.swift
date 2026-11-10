@@ -205,6 +205,18 @@ class WalletManager: ObservableObject {
         }
     }
 
+    /// The send screen's title and text after a send that may have reached
+    /// the network although it failed (``sendLeftNothingOnNetwork(_:)`` is
+    /// false). It offers no retry: a second send could pay twice.
+    nonisolated static var sendStatusUnknownTitle: String {
+        String(localized: "Transaction Status Unknown",
+               comment: "Send flow: title after a send that failed but may have reached the network")
+    }
+    nonisolated static var sendStatusUnknownMessage: String {
+        String(localized: "The node did not confirm this transaction. It may have gone through. Check History before you send it again.",
+               comment: "Send flow: a send that failed but may have reached the network. History = the wallet's transaction list")
+    }
+
     /// wallet2's commit error for a transaction the node answered and
     /// refused (`tx_rejected`, a double spend among them, or `daemon_busy`).
     /// A lost connection or an unknown error may hide a broadcast that
@@ -695,7 +707,7 @@ class WalletManager: ObservableObject {
                               String(describing: type(of: error)),
                               walletErr)
                 await fullWallet.stopAsync()
-                await failSessionAndRestoreView(message: String(localized: "Send failed: \(walletErr.isEmpty ? error.localizedDescription : walletErr)"), viewKeys: viewKeys,
+                await failSessionAndRestoreView(message: Self.hardwareSendFailureMessage(error, walletError: walletErr), viewKeys: viewKeys,
                                                 lockCount: openLockCount, mayHaveSent: !Self.sendLeftNothingOnNetwork(error))
                 return
             }
@@ -713,7 +725,7 @@ class WalletManager: ObservableObject {
                               String(describing: type(of: error)),
                               walletErr)
                 await fullWallet.stopAsync()
-                await failSessionAndRestoreView(message: String(localized: "Send failed: \(walletErr.isEmpty ? error.localizedDescription : walletErr)"), viewKeys: viewKeys,
+                await failSessionAndRestoreView(message: Self.hardwareSendFailureMessage(error, walletError: walletErr), viewKeys: viewKeys,
                                                 lockCount: openLockCount, mayHaveSent: !Self.sendLeftNothingOnNetwork(error))
                 return
             }
@@ -877,6 +889,13 @@ class WalletManager: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+    }
+
+    /// The hardware sheet's text for a failed send: the status-unknown text
+    /// when the send may have reached the network.
+    nonisolated static func hardwareSendFailureMessage(_ error: Error, walletError: String) -> String {
+        guard sendLeftNothingOnNetwork(error) else { return sendStatusUnknownMessage }
+        return String(localized: "Send failed: \(walletError.isEmpty ? error.localizedDescription : walletError)")
     }
 
     private func failSessionAndRestoreView(message: String, viewKeys: (address: String, viewKey: String),
@@ -2783,6 +2802,10 @@ class WalletManager: ObservableObject {
         // happens off the main thread.
         let oldWallet = moneroWallet
         moneroWallet = nil
+        // Ask for the stop now: a send's commit in flight then ends on its
+        // own connection, and the wallet opens no new one (MoneroKit's
+        // CommitGate) and starts no sync after it.
+        oldWallet?.stop()
         Task.detached { [oldWallet] in let _ = oldWallet }
 
         currentSeed = nil

@@ -347,6 +347,12 @@ struct SendFlowView: View {
                         }
                         return
                     }
+                    // The send may have reached the network: no way back to
+                    // Confirm, where a second send could pay twice.
+                    if mayHaveSent {
+                        showStatusUnknown()
+                        return
+                    }
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
                         phase = .review
                     }
@@ -916,6 +922,13 @@ struct SendFlowView: View {
                 playLinkReadyFeedback()
             } catch {
                 sendInProgress = false
+                // A lost or late node answer can hide a send that went out.
+                guard WalletManager.sendLeftNothingOnNetwork(error) else {
+                    preparedSend = nil
+                    showStatusUnknown()
+                    HapticFeedback.shared.error()
+                    return
+                }
                 let msg = friendlyErrorMessage(for: error)
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
                     phase = .error(message: msg)
@@ -923,6 +936,16 @@ struct SendFlowView: View {
                 HapticFeedback.shared.error()
             }
         }
+    }
+
+    /// A send that failed but may have reached the network: the status
+    /// screen says so and offers no retry. The wallet refreshes, so History
+    /// shows the send if the node took it.
+    private func showStatusUnknown() {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            phase = .error(message: WalletManager.sendStatusUnknownMessage, mayHaveSent: true)
+        }
+        Task { await walletManager.refresh() }
     }
 
     /// Funds the saved envelope: the amount plus the claim fee reserve, to

@@ -614,6 +614,12 @@ final class BuiltInTor: ObservableObject {
     private let failAfter: Duration
     private let arguments: () throws -> [String]
     private let makeEngine: () -> TorEngine
+    private let sendsInFlight: SendsInFlight
+    private let sendWaitLimit: Duration
+
+    /// The longest wait for a send in flight before tor's network goes off:
+    /// wallet2's own commit timeout (3 min 30 s) and a margin.
+    static let sendWaitLimit: Duration = .seconds(240)
 
     /// The tor of this process, from its start until it dies.
     private var engine: TorEngine?
@@ -632,11 +638,15 @@ final class BuiltInTor: ObservableObject {
     init(defaults: UserDefaults = .standard,
          failAfter: Duration = BuiltInTor.failAfter,
          arguments: @escaping () throws -> [String] = BuiltInTor.defaultArguments,
-         makeEngine: @escaping () -> TorEngine = { EmbeddedTorEngine() }) {
+         makeEngine: @escaping () -> TorEngine = { EmbeddedTorEngine() },
+         sendsInFlight: SendsInFlight = .shared,
+         sendWaitLimit: Duration = BuiltInTor.sendWaitLimit) {
         self.defaults = defaults
         self.failAfter = failAfter
         self.arguments = arguments
         self.makeEngine = makeEngine
+        self.sendsInFlight = sendsInFlight
+        self.sendWaitLimit = sendWaitLimit
     }
 
     nonisolated static func defaultArguments() throws -> [String] {
@@ -749,12 +759,34 @@ final class BuiltInTor: ObservableObject {
         if networkOn {
             networkOn = false
             epoch += 1
-            engine?.setNetwork(enabled: false)
-            DiagnosticLog.shared.log("Tor: network off")
+            turnNetworkOffAfterSends(epoch: epoch)
         }
         status = .off
         // Tor is off: the route is direct, as the user chose.
         resumeWaiters(with: true)
+    }
+
+    /// Tor's network off cuts every stream at once. A send whose broadcast
+    /// runs over tor would then fail after the node may have taken it, and
+    /// a retry pays twice. So tor keeps its network until the send ends,
+    /// bounded by wallet2's own commit timeout. Nothing new connects through
+    /// it meanwhile: the route changed at the stop, and the stopping wallet
+    /// opens no new connection (MoneroKit's CommitGate).
+    private func turnNetworkOffAfterSends(epoch stopEpoch: Int) {
+        guard let engine else { return }
+        if sendsInFlight.isIdle {
+            engine.setNetwork(enabled: false)
+            DiagnosticLog.shared.log("Tor: network off")
+            return
+        }
+        DiagnosticLog.shared.log("Tor: network off once the send in flight ends")
+        Task { [weak self, sendsInFlight, sendWaitLimit] in
+            let ended = await sendsInFlight.waitUntilIdle(timeout: sendWaitLimit)
+            // Tor came on again, or died: its network stays as it is now.
+            guard let self, self.epoch == stopEpoch, !self.networkOn, let engine = self.engine else { return }
+            engine.setNetwork(enabled: false)
+            DiagnosticLog.shared.log(ended ? "Tor: network off" : "Tor: network off, the send did not end in time")
+        }
     }
 
     private func handle(_ event: TorEngineEvent, from source: TorEngine?) {

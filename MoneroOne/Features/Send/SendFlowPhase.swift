@@ -6,7 +6,9 @@ enum SendFlowPhase: Equatable {
     case review
     case sending
     case success(txHash: String)
-    case error(message: String)
+    /// `mayHaveSent`: the send failed after it may have reached the
+    /// network. The screen says its status is unknown and offers no retry.
+    case error(message: String, mayHaveSent: Bool = false)
 }
 
 /// A step pushed on the send flow's navigation stack. The address step is the

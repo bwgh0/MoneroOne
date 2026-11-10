@@ -126,8 +126,8 @@ struct SendStatusStep: View {
             case .success(let txHash):
                 successText(txHash: txHash)
 
-            case .error(let message):
-                errorText(message: message)
+            case .error(let message, let mayHaveSent):
+                errorText(message: message, mayHaveSent: mayHaveSent)
                     .opacity(showContent ? 1 : 0)
 
             default:
@@ -183,9 +183,9 @@ struct SendStatusStep: View {
         .accessibilityHint("Copies the full transaction ID to clipboard")
     }
 
-    private func errorText(message: String) -> some View {
+    private func errorText(message: String, mayHaveSent: Bool) -> some View {
         VStack(spacing: 12) {
-            Text("Transaction Failed")
+            Text(mayHaveSent ? WalletManager.sendStatusUnknownTitle : String(localized: "Transaction Failed"))
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.red)
 
@@ -229,9 +229,16 @@ struct SendStatusStep: View {
         }
     }
 
+    /// A send that may have reached the network offers no retry: a second
+    /// send could pay twice.
+    nonisolated static func offersRetry(_ phase: SendFlowPhase, canRetry: Bool) -> Bool {
+        guard canRetry, case .error(_, let mayHaveSent) = phase else { return false }
+        return !mayHaveSent
+    }
+
     @ViewBuilder
     private var errorButtons: some View {
-        if canRetry {
+        if Self.offersRetry(phase, canRetry: canRetry) {
             Button(action: onRetry) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.clockwise")

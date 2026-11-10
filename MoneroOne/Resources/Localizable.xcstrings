@@ -98944,6 +98944,107 @@
         }
       }
     },
+    "The node did not confirm this transaction. It may have gone through. Check History before you send it again." : {
+      "comment" : "Send flow: a send that failed but may have reached the network. History = the wallet's transaction list",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Knoten hat diese Transaktion nicht bestätigt. Sie ist möglicherweise durchgegangen. Prüfe den Verlauf, bevor du sie erneut sendest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node did not confirm this transaction. It may have gone through. Check History before you send it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El nodo no confirmó esta transacción. Es posible que se haya realizado. Revisa Historial antes de volver a enviarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le nœud n’a pas confirmé cette transaction. Elle a peut-être abouti. Vérifiez Historique avant de l’envoyer à nouveau."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il nodo non ha confermato questa transazione. Potrebbe essere andata a buon fine. Controlla Cronologia prima di inviarla di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ノードはこのトランザクションを確認しませんでした。送信されている可能性があります。もう一度送信する前に、履歴を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노드가 이 거래를 확인하지 않았습니다. 거래가 완료되었을 수 있습니다. 다시 보내기 전에 기록을 확인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De node heeft deze transactie niet bevestigd. Mogelijk is ze toch gelukt. Controleer Geschiedenis voordat je ze opnieuw verstuurt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Węzeł nie potwierdził tej transakcji. Mogła zostać zrealizowana. Sprawdź Historię, zanim wyślesz ją ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O nó não confirmou esta transação. Ela pode ter sido concluída. Verifique Histórico antes de enviá-la novamente."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nodul nu a confirmat această tranzacție. Este posibil să fi reușit. Verifică Istoric înainte să o trimiți din nou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Узел не подтвердил эту транзакцию. Возможно, она прошла. Проверьте историю, прежде чем отправлять её снова."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Düğüm bu işlemi onaylamadı. İşlem gerçekleşmiş olabilir. Yeniden göndermeden önce Geçmiş bölümünü kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вузол не підтвердив цю транзакцію. Можливо, вона пройшла. Перевірте розділ «Історія», перш ніж надсилати її знову."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节点未确认这笔交易。交易可能已完成。再次发送前，请先查看历史。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "節點未確認這筆交易。交易可能已完成。再次傳送前，請先查看歷史。"
+          }
+        }
+      }
+    },
     "The payment could not be confirmed. If it went through, the link appears in Activity." : {
       "comment" : "Send flow error: a payment link's funding may or may not have reached the network",
       "localizations" : {
@@ -104427,6 +104528,107 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "交易金鑰"
+          }
+        }
+      }
+    },
+    "Transaction Status Unknown" : {
+      "comment" : "Send flow: title after a send that failed but may have reached the network",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transaktionsstatus unbekannt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transaction Status Unknown"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estado de la transacción desconocido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Statut de la transaction inconnu"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stato della transazione sconosciuto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "トランザクションの状態は不明です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "거래 상태 알 수 없음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transactiestatus onbekend"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nieznany status transakcji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status da Transação Desconhecido"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starea tranzacției este necunoscută"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Статус транзакции неизвестен"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İşlem Durumu Bilinmiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Статус транзакції невідомий"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交易状态未知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "交易狀態未知"
           }
         }
       }

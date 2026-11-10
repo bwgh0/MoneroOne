@@ -2833,3 +2833,58 @@ final class SendBlockedReasonTests: XCTestCase {
         XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("failed", confirmations: 0, height: nil, status: .failed)], daemonHeight: 1_000))
     }
 }
+
+/// A send that fails after it may have reached the network says its status
+/// is unknown and never offers a retry: a second send could pay twice
+/// (Android regression 2026-11-10, "Send during an abort").
+@MainActor
+final class SendStatusUnknownTests: XCTestCase {
+    func testALostNodeAnswerIsStatusUnknown() {
+        let lost = MoneroCoreError.transactionCommitFailed("no connection to daemon. Please make sure daemon is running.")
+        XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(lost))
+        XCTAssertEqual(WalletManager.hardwareSendFailureMessage(lost, walletError: ""), WalletManager.sendStatusUnknownMessage)
+        let partial = MoneroCoreError.transactionCommitFailed("1 of 2 transactions went out, then the send stopped")
+        XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(partial), "Part of a multi-transaction send went out")
+    }
+
+    func testARefusedSendIsAFailureWithRetry() {
+        let refused = MoneroCoreError.transactionCommitFailed("transaction abc was rejected by daemon with status: Failed")
+        XCTAssertTrue(WalletManager.sendLeftNothingOnNetwork(refused))
+        XCTAssertNotEqual(WalletManager.hardwareSendFailureMessage(refused, walletError: ""), WalletManager.sendStatusUnknownMessage)
+        XCTAssertTrue(WalletManager.sendLeftNothingOnNetwork(MoneroCoreError.walletNotInitialized),
+                      "A stop before the commit sends nothing")
+    }
+
+    func testStatusUnknownOffersNoRetry() {
+        let unknown = SendFlowPhase.error(message: WalletManager.sendStatusUnknownMessage, mayHaveSent: true)
+        XCTAssertFalse(SendStatusStep.offersRetry(unknown, canRetry: true))
+        XCTAssertTrue(SendStatusStep.offersRetry(.error(message: "Not enough unlocked funds"), canRetry: true))
+        XCTAssertFalse(SendStatusStep.offersRetry(.error(message: "x"), canRetry: false), "A payment link has one attempt")
+        XCTAssertEqual(unknown.stackPath, [.amount, .review, .status])
+    }
+
+    func testTheHardwareSheetOffersNoTryAgainAfterAMayHaveSentFailure() {
+        XCTAssertTrue(HardwareSessionSheet.failureMayHaveSent(.failed(message: "m", mayHaveSent: true)))
+        XCTAssertFalse(HardwareSessionSheet.failureMayHaveSent(.failed(message: "m")))
+        XCTAssertFalse(HardwareSessionSheet.failureMayHaveSent(.sentTransaction(txId: "t")))
+        XCTAssertFalse(HardwareSessionSheet.failureMayHaveSent(nil))
+    }
+
+    func testSendsInFlightWaitsForTheLastSend() async {
+        let sends = SendsInFlight()
+        XCTAssertTrue(sends.isIdle)
+        sends.begin()
+        sends.begin()
+        sends.end()
+        let idleWhileOneRuns = await sends.waitUntilIdle(timeout: .milliseconds(150))
+        XCTAssertFalse(idleWhileOneRuns, "One send still runs: the wait times out")
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            sends.end()
+        }
+        let ended = await sends.waitUntilIdle(timeout: .seconds(2))
+        XCTAssertTrue(ended)
+        sends.end()
+        XCTAssertEqual(sends.count, 0, "An extra end never goes below zero")
+    }
+}

@@ -37,20 +37,24 @@ struct PriceProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PriceEntry>) -> Void) {
         os_log("getTimeline called for PriceWidget", log: widgetLog, type: .info)
 
-        // The widget never fetches: it draws what the app saved in the App
-        // Group (the price, and every range's samples), so it makes no
-        // network request, with Tor on or off. The app reloads this
-        // timeline whenever it saves.
-        let entry = Self.entry()
+        // The widget draws what the app saved in the App Group (the price,
+        // and every range's samples). With Use Tor off it first fetches a
+        // stale price itself, directly and with the app's certificate pins,
+        // so the price moves while the app is closed. With Use Tor on it
+        // makes no network request. The app reloads this timeline whenever
+        // it saves.
+        Task {
+            _ = await WidgetPriceRefresh.refresh()
+            let entry = Self.entry()
 
-        // Determine refresh interval based on data availability
-        let hasData = entry.data.currentPrice != nil
-        let refreshMinutes = hasData ? 15 : 2  // Retry sooner if no data (waiting for app)
-        os_log("Next refresh in %d minutes (hasData=%d)", log: widgetLog, type: .info, refreshMinutes, hasData ? 1 : 0)
+            // Determine refresh interval based on data availability
+            let hasData = entry.data.currentPrice != nil
+            let refreshMinutes = hasData ? 15 : 2  // Retry sooner if no data (waiting for app)
+            os_log("Next refresh in %d minutes (hasData=%d)", log: widgetLog, type: .info, refreshMinutes, hasData ? 1 : 0)
 
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: refreshMinutes, to: Date())!
-        let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
-        completion(timeline)
+            let nextUpdate = Calendar.current.date(byAdding: .minute, value: refreshMinutes, to: Date())!
+            completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        }
     }
 
     /// The saved price and the samples of the range the widgets show.
@@ -63,7 +67,10 @@ struct PriceProvider: TimelineProvider {
         // Samples saved in another currency would draw against the wrong
         // price; they are replaced on the app's next save.
         let charts = WidgetDataManager.shared.loadPriceCharts()
-        let series = charts?.currency == cached.priceCurrency ? charts?.series[range] : nil
+        // The saved price as the chart's last point when it is newer than
+        // the range's samples, so the chart ends at the price shown.
+        let series = (charts?.currency == cached.priceCurrency ? charts?.series[range] : nil)?
+            .withTip(at: cached.priceLastUpdated, price: cached.currentPrice)
         return PriceEntry(date: Date(), data: cached, range: range, series: series)
     }
 }

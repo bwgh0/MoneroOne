@@ -140,11 +140,20 @@ public struct WidgetPriceSeries: Codable, Equatable {
         self.times = times
         self.prices = prices
     }
+
+    /// The series with a newer live price as its last point, as the app's
+    /// chart adds its live tip. The saved samples are never altered. Returns
+    /// the series as it is when the price is not newer than its last point.
+    public func withTip(at time: Date?, price: Double?) -> WidgetPriceSeries {
+        guard let time, let price, price.isFinite, price > 0,
+              times.count == prices.count, let last = times.last, time > last else { return self }
+        return WidgetPriceSeries(times: times + [time], prices: prices + [price])
+    }
 }
 
 /// The price chart of each range the price widgets offer, saved by the app
-/// whenever it loads a range or the price. The widgets read only this file
-/// and never fetch, so a range tap needs no network (and none with Tor on).
+/// whenever it loads a range or the price. The widgets never fetch a chart,
+/// so a range tap needs no network (and none with Tor on).
 public struct WidgetPriceCharts: Codable, Equatable {
     /// Range keys, as the app's chart cache uses them.
     public static let ranges = ["1D", "7D", "1M", "1Y"]
@@ -155,6 +164,56 @@ public struct WidgetPriceCharts: Codable, Equatable {
     public init(currency: String, series: [String: WidgetPriceSeries]) {
         self.currency = currency
         self.series = series
+    }
+
+    /// These charts, plus each range of `saved` that these lack, when both
+    /// are in the same currency. A save never replaces a saved range with
+    /// nothing: a price check in the background loads only some ranges.
+    /// Saved charts in another currency are dropped.
+    public func keepingRanges(of saved: WidgetPriceCharts?) -> WidgetPriceCharts {
+        guard let saved, saved.currency == currency else { return self }
+        var merged = series
+        for (range, old) in saved.series where merged[range] == nil && Self.ranges.contains(range) {
+            merged[range] = old
+        }
+        return WidgetPriceCharts(currency: currency, series: merged)
+    }
+}
+
+/// State in the App Group that the widgets read: the price chart range and
+/// whether the Balance widget hides its amounts (both set by the widgets),
+/// and whether the Price widget may fetch the price (set by the app).
+enum WidgetPreferences {
+    private static let defaults = UserDefaults(suiteName: appGroupIdentifier)
+    private static let priceRangeKey = "widget.priceRange"
+    private static let hidesAmountsKey = "widget.hidesAmounts"
+    private static let priceFetchAllowedKey = "widget.priceFetchAllowed"
+
+    /// The range every Price widget charts. "1D" until a range is tapped.
+    static var priceRange: String {
+        get {
+            let saved = defaults?.string(forKey: priceRangeKey) ?? ""
+            return WidgetPriceCharts.ranges.contains(saved) ? saved : "1D"
+        }
+        set { defaults?.set(newValue, forKey: priceRangeKey) }
+    }
+
+    static var hidesAmounts: Bool {
+        get { defaults?.bool(forKey: hidesAmountsKey) ?? false }
+        set { defaults?.set(newValue, forKey: hidesAmountsKey) }
+    }
+
+    /// True only while a wallet exists and the app's network route is
+    /// direct (Use Tor off). The app keeps it current; false until the app
+    /// first sets it. The Price widget fetches the price only when true.
+    static var priceFetchAllowed: Bool {
+        get { defaults?.bool(forKey: priceFetchAllowedKey) ?? false }
+        set {
+            // Writes only a change: each write posts a defaults change,
+            // which runs the app's route observers again.
+            guard defaults?.object(forKey: priceFetchAllowedKey) as? Bool != newValue else { return }
+            defaults?.set(newValue, forKey: priceFetchAllowedKey)
+        }
     }
 }
 
@@ -245,12 +304,14 @@ public class WidgetDataManager {
     }
 
     /// Saves the price charts in their own file, so the wallet's frequent
-    /// load-modify-save of `widgetData.json` does not carry them.
+    /// load-modify-save of `widgetData.json` does not carry them. A saved
+    /// range that `charts` lacks stays (see `keepingRanges(of:)`).
     public func savePriceCharts(_ charts: WidgetPriceCharts) {
         guard let url = priceChartsURL else { return }
         queue.sync {
             do {
-                try JSONEncoder().encode(charts).write(to: url, options: .atomic)
+                let merged = charts.keepingRanges(of: loadPriceCharts())
+                try JSONEncoder().encode(merged).write(to: url, options: .atomic)
             } catch {
                 os_log("❌ Price charts save failed: %{public}@", log: widgetLog, type: .error, error.localizedDescription)
             }

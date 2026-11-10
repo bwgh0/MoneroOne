@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import CommonCrypto
 import WidgetKit
 
 struct PriceDataPoint: Identifiable, Equatable {
@@ -11,26 +10,22 @@ struct PriceDataPoint: Identifiable, Equatable {
 
 @MainActor
 class PriceService: ObservableObject {
-    /// Outer bounds for a believable XMR price in any supported fiat currency.
-    /// Deliberately wide — this rejects garbage (0, negative, NaN, $0.01,
-    /// $10M), not unusual-but-real market moves.
-    nonisolated private static let minPlausiblePrice: Double = 0.5
-    nonisolated private static let maxPlausiblePrice: Double = 1_000_000
     /// Maximum accepted move between consecutive updates (refresh is every 5
-    /// minutes).
-    nonisolated private static let maxPriceDeviation: Double = 0.5
+    /// minutes). The bounds and checks live in `PriceFeed`, which the Price
+    /// widget shares.
+    nonisolated private static let maxPriceDeviation = PriceFeed.maxPriceDeviation
     /// Maximum age of a server-stamped response.
-    nonisolated private static let maxResponseAge: TimeInterval = 3600
+    nonisolated private static let maxResponseAge = PriceFeed.maxResponseAge
 
     /// The price API stamps responses with JavaScript `Date.now()`, i.e.
     /// milliseconds, while everything here works in seconds. Without this the
     /// age came out hugely negative and the staleness guard never tripped.
     nonisolated static func responseTimestampSeconds(_ raw: Double) -> TimeInterval {
-        raw > 1e11 ? raw / 1000 : raw
+        PriceFeed.responseTimestampSeconds(raw)
     }
 
     nonisolated static func isPlausiblePrice(_ price: Double) -> Bool {
-        price.isFinite && price >= minPlausiblePrice && price <= maxPlausiblePrice
+        PriceFeed.isPlausiblePrice(price)
     }
 
     @Published var xmrPrice: Double?
@@ -234,11 +229,7 @@ class PriceService: ObservableObject {
 
     /// Performs the actual price fetch via monero.one price API
     private func performPriceFetch() async throws {
-        guard let url = URL(string: "https://monero.one/api/v1/price") else {
-            throw URLError(.badURL)
-        }
-
-        let (data, response) = try await priceSession.data(from: url)
+        let (data, response) = try await priceSession.data(from: PriceFeed.priceURL)
 
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {
@@ -509,6 +500,33 @@ class PriceService: ObservableObject {
 
     // MARK: - Widget Data
 
+    /// Whether the Price widget may fetch the price itself: only while a
+    /// wallet exists (no request before one, as in the app) and the route
+    /// is direct. With Use Tor on (tor ready or not) the widget makes no
+    /// request. Pure so it can be tested.
+    nonisolated static func widgetMayFetchPrice(hasWallet: Bool, route: TorNetwork.Route) -> Bool {
+        hasWallet && route == .direct
+    }
+
+    private static var widgetFetchObserver: NSObjectProtocol?
+
+    /// Mirrors `widgetMayFetchPrice` into the App Group, now and after each
+    /// route change (the Use Tor switch, tor ready or stopped). A change off
+    /// the direct route clears it at once, on the thread of the change.
+    static func mirrorWidgetPriceFetch(hasWallet: @escaping () -> Bool) {
+        WidgetPreferences.priceFetchAllowed = widgetMayFetchPrice(hasWallet: hasWallet(), route: TorNetwork.currentRoute())
+        guard widgetFetchObserver == nil else { return }
+        widgetFetchObserver = TorNetwork.observeRouteInputs {
+            guard TorNetwork.currentRoute() == .direct else {
+                WidgetPreferences.priceFetchAllowed = false
+                return
+            }
+            Task { @MainActor in
+                WidgetPreferences.priceFetchAllowed = widgetMayFetchPrice(hasWallet: hasWallet(), route: TorNetwork.currentRoute())
+            }
+        }
+    }
+
     /// Save price data to widget data store
     func savePriceWidgetData() {
         // Serialized read-modify-write: only the price fields change here, the
@@ -542,13 +560,6 @@ class PriceService: ObservableObject {
     }
 }
 
-// MARK: - Price API Response
-
-struct PriceResponse: Codable {
-    let quotes: [String: PriceQuote]
-    let timestamp: Double
-}
-
 /// Reasons a price response was rejected. Surfaced instead of being applied —
 /// the previous value (and the "last updated" stamp the UI shows) stays put, so
 /// a bad response can't quietly change what a send is worth.
@@ -574,11 +585,6 @@ enum PriceError: LocalizedError {
     }
 }
 
-struct PriceQuote: Codable {
-    let price: Double
-    let change24h: Double
-}
-
 // MARK: - Chart API Response
 
 struct CMCChartResponse: Codable {
@@ -592,78 +598,4 @@ struct CMCChartData: Codable {
 struct CMCPoint: Codable {
     let s: String  // timestamp as string
     let v: [Double]  // [price, volume, marketCap]
-}
-
-// MARK: - Certificate Pinning
-
-/// Pins the monero.one TLS certificate to prevent MITM price manipulation.
-/// Hashes are SHA-256 of the SubjectPublicKeyInfo (SPKI) DER encoding.
-/// Regenerate with:
-///   openssl s_client -connect monero.one:443 -servername monero.one 2>/dev/null \
-///     | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der \
-///     | openssl dgst -sha256 -binary | base64
-private class PriceCertPinningDelegate: NSObject, URLSessionDelegate {
-    // Leaf cert + intermediate CA for rotation tolerance
-    static let pinnedSPKIHashes: Set<String> = [
-        "RR2KH1dazA/4qlmld7f1kMO4bdCrvpsEYr6yqKMWsn0=",  // monero.one leaf
-        "G9LNNAql897egYsabashkzUCTEJkWBzgoEtk8X/678c=",  // intermediate CA
-    ]
-
-    // ASN.1 header for RSA 2048 SubjectPublicKeyInfo
-    // SecKeyCopyExternalRepresentation returns raw key bytes without this header,
-    // but the openssl-derived hashes include it, so we must prepend it.
-    private static let rsa2048SPKIHeader: [UInt8] = [
-        0x30, 0x82, 0x01, 0x22, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
-        0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x01, 0x0f, 0x00
-    ]
-
-    func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              challenge.protectionSpace.host == "monero.one",
-              let serverTrust = challenge.protectionSpace.serverTrust else {
-            completionHandler(.performDefaultHandling, nil)
-            return
-        }
-
-        // Evaluate the trust chain first
-        var error: CFError?
-        guard SecTrustEvaluateWithError(serverTrust, &error) else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-
-        // Check each certificate in the chain for a pinned SPKI hash
-        guard let certChain = SecTrustCopyCertificateChain(serverTrust) as? [SecCertificate] else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        for cert in certChain {
-            guard let publicKey = SecCertificateCopyKey(cert),
-                  let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else {
-                continue
-            }
-
-            // Rebuild the full SPKI by prepending the ASN.1 header to the raw key
-            var spkiData = Data(Self.rsa2048SPKIHeader)
-            spkiData.append(publicKeyData)
-
-            var hash = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-            spkiData.withUnsafeBytes { bytes in
-                _ = CC_SHA256(bytes.baseAddress, CC_LONG(spkiData.count), &hash)
-            }
-            let hashBase64 = Data(hash).base64EncodedString()
-
-            if Self.pinnedSPKIHashes.contains(hashBase64) {
-                completionHandler(.useCredential, URLCredential(trust: serverTrust))
-                return
-            }
-        }
-
-        // No pinned hash matched — reject connection
-        completionHandler(.cancelAuthenticationChallenge, nil)
-    }
 }

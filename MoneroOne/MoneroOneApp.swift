@@ -273,14 +273,27 @@ struct MoneroOneApp: App {
             try BGTaskScheduler.shared.submit(request)
         } catch {
             logger.error("Failed to schedule price check: \(error.localizedDescription)")
+            Self.logScheduleFailure(error)
         }
+    }
+
+    /// Writes a failed price check schedule to the diagnostic log, so it can
+    /// be read on the phone (os_log needs a Mac).
+    static func logScheduleFailure(_ error: Error) {
+        let nsError = error as NSError
+        DiagnosticLog.shared.log("Price check: schedule failed (\(nsError.domain) \(nsError.code))")
     }
 
     static func handlePriceCheck(task: BGAppRefreshTask) {
         // Schedule next check
         let request = BGAppRefreshTaskRequest(identifier: priceCheckTaskId)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(request)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            logScheduleFailure(error)
+        }
+        DiagnosticLog.shared.log("Price check: background run started")
 
         // Perform price check
         Task {
@@ -291,7 +304,8 @@ struct MoneroOneApp: App {
                 task.setTaskCompleted(success: false)
                 return
             }
-            await runPriceCheck()
+            let saved = await runPriceCheck()
+            DiagnosticLog.shared.log(saved ? "Price check: price saved" : "Price check: no price")
             task.setTaskCompleted(success: true)
         }
 
@@ -305,7 +319,8 @@ struct MoneroOneApp: App {
     /// time. Both save to the widget, so its chart ends at the new price.
     /// The other saved ranges stay as they are.
     @MainActor
-    private static func runPriceCheck() async {
+    @discardableResult
+    private static func runPriceCheck() async -> Bool {
         let priceService = PriceService()
         let alertService = PriceAlertService()
 
@@ -313,7 +328,7 @@ struct MoneroOneApp: App {
         await priceService.fetchPrice()
         await chart
 
-        guard let price = priceService.xmrPrice else { return }
+        guard let price = priceService.xmrPrice else { return false }
         // The chart can load before the price, and a chart saves to the
         // widget only with a price: save once more with both.
         priceService.savePriceWidgetData()
@@ -325,6 +340,7 @@ struct MoneroOneApp: App {
         for alert in triggered {
             PriceAlertNotificationManager.shared.sendAlert(alert, currentPrice: price)
         }
+        return true
     }
 }
 

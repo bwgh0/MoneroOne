@@ -3662,6 +3662,18 @@ class WalletManager: ObservableObject {
         isSyncBlocked = false
     }
 
+    /// The app is active again. The background pause ends here, also when
+    /// the return locked the wallet (Auto-Lock): before, only an unlocked
+    /// return ended it, so after the PIN the reopened wallet stayed paused.
+    /// Its sync updates were dropped and pull to refresh did nothing: Home
+    /// said "Scanning..." until the app was killed. A Trusted Locations
+    /// block pauses the wallet again at the unlock.
+    func appDidBecomeActive() {
+        resumeSync()
+        guard isUnlocked else { return }
+        Task { await refresh() }
+    }
+
     // MARK: - Node Management
 
     /// Set node URL and restart wallet to use new node immediately

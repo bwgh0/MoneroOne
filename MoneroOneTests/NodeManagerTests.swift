@@ -1250,6 +1250,37 @@ final class NodeChangeRestartTests: XCTestCase {
         XCTAssertEqual(manager.connectionStage, .synced)
     }
 
+    /// Seen on max27 (send-during-stop QA, 2026-11-10): Home, more than the
+    /// Auto-Lock time, back to the app (it locks), PIN. The reopened wallet
+    /// stayed on "Scanning..." with its sync updates dropped, and pull to
+    /// refresh did nothing, until the app was killed. The background pause
+    /// ended only on an unlocked return.
+    func testALockOnTheReturnToTheAppEndsTheBackgroundPause() async throws {
+        let info = wallet(.viewOnly)
+        let keys = WalletManager.RestartKeys.viewKeys(walletId: info.id, pin: pin)
+        let (manager, _) = await managerRunning(info, keys: keys)
+
+        await manager.pauseSyncAsync()
+        XCTAssertTrue(manager.isSyncBlocked)
+        // Auto-Lock: the return to the app locks it first.
+        manager.lock()
+        manager.appDidBecomeActive()
+        XCTAssertFalse(manager.isSyncBlocked, "The background pause ends with the background, also on a locked return")
+
+        // The PIN opens the wallet again.
+        manager.isUnlocked = true
+        let reopened = SpyWallet()
+        manager.openRestartedWalletForTesting = { _ in reopened }
+        XCTAssertTrue(manager.restartActiveWallet(with: keys))
+        await manager.restartTask?.value
+        XCTAssertTrue(manager.moneroWallet === reopened)
+        XCTAssertEqual(reopened.pauseCount, 0, "Nothing pauses the reopened wallet")
+
+        reopened.syncState = .synced
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(manager.syncState, .synced, "The reopened wallet's sync updates reach Home")
+    }
+
     func testANodeChangeDuringASwitchRestartsTheWalletWhenTheSwitchEnds() async {
         let activeIdKey = "one.monero.walletStore.activeWalletId"
         let savedActiveId = UserDefaults.standard.string(forKey: activeIdKey)

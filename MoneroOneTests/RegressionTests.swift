@@ -3,6 +3,7 @@ import CoreLocation
 import CoreImage.CIFilterBuiltins
 import AVFoundation
 import UIKit
+import SwiftUI
 import MoneroKit
 import HsToolKit
 import ObjectiveC
@@ -2831,5 +2832,98 @@ final class SendBlockedReasonTests: XCTestCase {
         XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("done", confirmations: 10, height: 990)], daemonHeight: 1_000))
         XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("loading", confirmations: nil, height: nil)], daemonHeight: 1_000))
         XCTAssertNil(SendAmountStep.unlockMinutes(for: [tx("failed", confirmations: 0, height: nil, status: .failed)], daemonHeight: 1_000))
+    }
+}
+
+/// A send that fails after it may have reached the network says its status
+/// is unknown and never offers a retry: a second send could pay twice
+/// (Android regression 2026-11-10, "Send during an abort").
+@MainActor
+final class SendStatusUnknownTests: XCTestCase {
+    func testALostNodeAnswerIsStatusUnknown() {
+        let lost = MoneroCoreError.transactionCommitFailed("no connection to daemon. Please make sure daemon is running.")
+        XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(lost))
+        XCTAssertEqual(WalletManager.hardwareSendFailureMessage(lost, walletError: ""), WalletManager.sendStatusUnknownMessage)
+        let partial = MoneroCoreError.transactionCommitFailed("1 of 2 transactions went out, then the send stopped")
+        XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(partial), "Part of a multi-transaction send went out")
+    }
+
+    /// The node's "double spend" answer: the outputs are already spent,
+    /// maybe by an earlier try of this payment whose answer was lost. Same
+    /// as Android (`SendOutcome.mayHaveGoneOut`).
+    func testADoubleSpendAnswerIsStatusUnknown() {
+        let message = "transaction abc was rejected by daemon with status: Failed. Reason:  double spend"
+        let doubleSpend = MoneroCoreError.transactionCommitFailed(message)
+        XCTAssertFalse(WalletManager.broadcastWasRefused(message))
+        XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(doubleSpend))
+        XCTAssertEqual(WalletManager.hardwareSendFailureMessage(doubleSpend, walletError: ""), WalletManager.sendStatusUnknownMessage)
+        XCTAssertTrue(WalletManager.broadcastWasRefused("transaction abc was rejected by daemon with status: Failed. Reason:  fee too low"),
+                      "Other refusals sent nothing")
+    }
+
+    /// MoneroKit's commit error when some transactions of a several-
+    /// transaction send went out before it stopped: the same screen and
+    /// text as any send that may have gone out, whatever refused the rest.
+    func testASeveralTransactionSendThatStopsPartwayIsStatusUnknown() {
+        for message in ["1 of 2 transactions went out, then the send stopped",
+                        "2 of 3 transactions went out, then the send stopped"] {
+            let partial = MoneroCoreError.transactionCommitFailed(message)
+            XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(partial), message)
+            XCTAssertEqual(WalletManager.hardwareSendFailureMessage(partial, walletError: message), WalletManager.sendStatusUnknownMessage)
+        }
+    }
+
+    func testARefusedSendIsAFailureWithRetry() {
+        let refused = MoneroCoreError.transactionCommitFailed("transaction abc was rejected by daemon with status: Failed")
+        XCTAssertTrue(WalletManager.sendLeftNothingOnNetwork(refused))
+        XCTAssertNotEqual(WalletManager.hardwareSendFailureMessage(refused, walletError: ""), WalletManager.sendStatusUnknownMessage)
+        XCTAssertTrue(WalletManager.sendLeftNothingOnNetwork(MoneroCoreError.walletNotInitialized),
+                      "A stop before the commit sends nothing")
+    }
+
+    func testStatusUnknownOffersNoRetry() {
+        let unknown = SendFlowPhase.error(message: WalletManager.sendStatusUnknownMessage, mayHaveSent: true)
+        XCTAssertFalse(SendStatusStep.offersRetry(unknown, canRetry: true))
+        XCTAssertTrue(SendStatusStep.offersRetry(.error(message: "Not enough unlocked funds"), canRetry: true))
+        XCTAssertFalse(SendStatusStep.offersRetry(.error(message: "x"), canRetry: false), "A payment link has one attempt")
+        XCTAssertEqual(unknown.stackPath, [.amount, .review, .status])
+    }
+
+    /// Status unknown is a caution, not a failure: the yellow triangle and a
+    /// title in the label color. A failure keeps the red mark and title.
+    func testStatusUnknownShowsACautionTriangle() {
+        let unknown = SendStatusStep.errorLook(mayHaveSent: true)
+        XCTAssertEqual(unknown.symbol, "exclamationmark.triangle.fill")
+        XCTAssertEqual(unknown.tint, .yellow)
+        XCTAssertEqual(unknown.titleColor, .primary)
+        let failed = SendStatusStep.errorLook(mayHaveSent: false)
+        XCTAssertEqual(failed.symbol, "xmark.circle.fill")
+        XCTAssertEqual(failed.tint, .red)
+        XCTAssertEqual(failed.titleColor, .red)
+    }
+
+    func testTheHardwareSheetOffersNoTryAgainAfterAMayHaveSentFailure() {
+        XCTAssertTrue(HardwareSessionSheet.failureMayHaveSent(.failed(message: "m", mayHaveSent: true)))
+        XCTAssertFalse(HardwareSessionSheet.failureMayHaveSent(.failed(message: "m")))
+        XCTAssertFalse(HardwareSessionSheet.failureMayHaveSent(.sentTransaction(txId: "t")))
+        XCTAssertFalse(HardwareSessionSheet.failureMayHaveSent(nil))
+    }
+
+    func testSendsInFlightWaitsForTheLastSend() async {
+        let sends = SendsInFlight()
+        XCTAssertTrue(sends.isIdle)
+        sends.begin()
+        sends.begin()
+        sends.end()
+        let idleWhileOneRuns = await sends.waitUntilIdle(timeout: .milliseconds(150))
+        XCTAssertFalse(idleWhileOneRuns, "One send still runs: the wait times out")
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            sends.end()
+        }
+        let ended = await sends.waitUntilIdle(timeout: .seconds(2))
+        XCTAssertTrue(ended)
+        sends.end()
+        XCTAssertEqual(sends.count, 0, "An extra end never goes below zero")
     }
 }

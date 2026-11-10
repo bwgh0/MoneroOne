@@ -38,6 +38,14 @@ final class BuiltInTorTests: XCTestCase {
         TorNetwork.setLiveProxy(nil)
     }
 
+    private func makeTor(sends: SendsInFlight, sendWaitLimit: Duration = BuiltInTor.sendWaitLimit) -> BuiltInTor {
+        BuiltInTor(defaults: defaults, arguments: { ["tor"] }, makeEngine: { [unowned self] in
+            let engine = FakeTorEngine()
+            engines.append(engine)
+            return engine
+        }, sendsInFlight: sends, sendWaitLimit: sendWaitLimit)
+    }
+
     private func makeTor(failAfter: Duration = .seconds(90)) -> BuiltInTor {
         BuiltInTor(defaults: defaults, failAfter: failAfter, arguments: { ["tor"] }) { [unowned self] in
             let engine = FakeTorEngine()
@@ -732,6 +740,70 @@ final class BuiltInTorTests: XCTestCase {
                 continuation.resume(returning: line == "status/circuit-established=1")
             }
         }
+    }
+
+    // MARK: A send in flight
+
+    /// Tor off cuts every stream at once: a send's broadcast over tor would
+    /// fail after the node may have taken it. Tor keeps its network until
+    /// the send ends, while the route goes direct at once.
+    func testToggleOffDuringASendKeepsTorsNetworkUntilTheSendEnds() async throws {
+        let sends = SendsInFlight()
+        let tor = makeTor(sends: sends)
+        tor.setEnabled(true)
+        engines[0].send(.ready(Self.proxy(53_741)))
+        await deliverEvents()
+
+        sends.begin()
+        tor.setEnabled(false)
+        XCTAssertEqual(tor.status, .off)
+        XCTAssertNil(TorNetwork.liveProxy)
+        XCTAssertEqual(route, .direct, "The route changes at once")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(engines[0].network, [], "The send's tor stream stays open")
+
+        sends.end()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(engines[0].network, [false])
+    }
+
+    func testToggleOnAgainDuringASendLeavesTheNetworkOn() async throws {
+        let sends = SendsInFlight()
+        let tor = makeTor(sends: sends)
+        tor.setEnabled(true)
+        engines[0].send(.ready(Self.proxy(53_742)))
+        await deliverEvents()
+
+        sends.begin()
+        tor.setEnabled(false)
+        tor.setEnabled(true)
+        sends.end()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(engines[0].network, [true], "The late network-off of the earlier stop is dropped")
+        XCTAssertEqual(tor.status, .connecting(progress: 0))
+    }
+
+    func testASendThatDoesNotEndInTimeStillTurnsTheNetworkOff() async throws {
+        let sends = SendsInFlight()
+        let tor = makeTor(sends: sends, sendWaitLimit: .milliseconds(200))
+        tor.setEnabled(true)
+        engines[0].send(.ready(Self.proxy(53_743)))
+        await deliverEvents()
+
+        sends.begin()
+        tor.setEnabled(false)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(engines[0].network, [false])
+        sends.end()
+    }
+
+    func testToggleOffWithNoSendTurnsTheNetworkOffAtOnce() async {
+        let tor = makeTor(sends: SendsInFlight())
+        tor.setEnabled(true)
+        engines[0].send(.ready(Self.proxy(53_744)))
+        await deliverEvents()
+        tor.setEnabled(false)
+        XCTAssertEqual(engines[0].network, [false])
     }
 }
 

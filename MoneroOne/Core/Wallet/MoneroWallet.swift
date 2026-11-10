@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 import CryptoKit
 import MoneroKit
 import HsToolKit
@@ -803,6 +804,15 @@ class MoneroWallet: ObservableObject {
                 throw BroadcastCancelled(underlying: error)
             }
         }
+        // In flight: built-in Tor keeps its network until the commit ends,
+        // and iOS gives background time so it does not freeze the commit.
+        let sends = SendsInFlight.shared
+        sends.begin()
+        let background = BackgroundTime(name: "BroadcastSend")
+        defer {
+            background.end()
+            sends.end()
+        }
         try await Task.detached {
             try kit.commit(prepared)
         }.value
@@ -1276,5 +1286,51 @@ struct MoneroTransactionSnapshot: Codable {
             destinations: destinations ?? [],
             subaddressIndex: subaddressIndex
         )
+    }
+}
+
+
+/// The sends whose broadcast (wallet2's commit) runs now, in every wallet.
+/// A cut of the node connection during a commit can hide a send the node
+/// took, so built-in Tor keeps its network on until they end
+/// (`BuiltInTor.stop()`).
+@MainActor
+final class SendsInFlight {
+    static let shared = SendsInFlight()
+
+    private(set) var count = 0
+    var isIdle: Bool { count == 0 }
+
+    func begin() { count += 1 }
+    func end() { count = max(0, count - 1) }
+
+    /// True when no send runs, false when one still runs after `timeout`.
+    func waitUntilIdle(timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !isIdle {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return true
+    }
+}
+
+/// Background time for work that must not freeze in a suspended app (a
+/// send's commit). iOS can take the time back early; the work then goes on
+/// when the app runs again.
+@MainActor
+final class BackgroundTime {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

@@ -1,4 +1,5 @@
 import XCTest
+import MoneroKit
 @testable import MoneroOne
 
 @MainActor
@@ -949,5 +950,90 @@ final class PinVerificationTests: XCTestCase {
 
         keychain.resetFailedAttempts()
         XCTAssertNotNil(try keychain.getViewOnly(pin: pin, walletId: hardwareId), "The keys still open with the old PIN")
+    }
+}
+
+/// Restore View-Only and Pair Trezor both save through
+/// `restoreViewOnlyWallet`. No wallet opens there, so these run on the
+/// simulator with a public view-only pair.
+@MainActor
+final class ViewOnlyRestoreTests: XCTestCase {
+
+    private let pin = "123456"
+    private let keychain = KeychainStorage()
+    /// The Monero General Fund's published view-only pair (see ViewKeyCheckTests).
+    private let address = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
+    private let viewKey = "f359631075708155cc3d92a32b75a7d02a5dcf27756707b47a2b31b21c389501"
+    private let trezor = WalletSource.hardware(.trezor(TrezorBinding(model: "Trezor Safe 7", deviceId: "test-device", peripheralUUID: nil)))
+
+    override func setUp() async throws {
+        UserDefaults.standard.set(false, forKey: "isTestnet")
+        WalletManager().deleteAllWallets()
+        keychain.resetFailedAttempts()
+    }
+
+    override func tearDown() async throws {
+        WalletManager().deleteAllWallets()
+        keychain.resetFailedAttempts()
+        UserDefaults.standard.removeObject(forKey: "isTestnet")
+    }
+
+    private func utc(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
+    }
+
+    // MARK: Trezor "I don't know the date"
+
+    /// Before the fix the Trezor wallet got height 0 and scanned from the
+    /// genesis block. Now it starts where Trezor started to support Monero.
+    func testTrezorWithoutDateStartsAtTrezorMoneroSupport() async throws {
+        let manager = WalletManager()
+        try await manager.restoreViewOnlyWallet(name: "Trezor", address: address, viewKey: viewKey, pin: pin, restoreDate: nil, source: trezor)
+
+        let height = try XCTUnwrap(manager.activeWallet?.restoreHeight)
+        XCTAssertEqual(height, MoneroWallet.trezorRestoreHeight())
+        XCTAssertEqual(height, UInt64(RestoreHeight.getHeight(date: MoneroWallet.trezorMoneroSupportDate)))
+    }
+
+    func testTrezorWithDateKeepsThatDate() async throws {
+        let date = utc(2024, 6, 15)
+        let manager = WalletManager()
+        try await manager.restoreViewOnlyWallet(name: "Trezor", address: address, viewKey: viewKey, pin: pin, restoreDate: date, source: trezor)
+
+        XCTAssertEqual(manager.activeWallet?.restoreHeight, UInt64(RestoreHeight.getHeight(date: date)))
+        XCTAssertGreaterThan(try XCTUnwrap(manager.activeWallet?.restoreHeight), MoneroWallet.trezorRestoreHeight())
+    }
+
+    /// Firmware 2.0.8 (October 2018): between the 2018-09-01 and 2018-10-01
+    /// table rows, after the 2-day margin the kit subtracts.
+    func testTrezorSupportHeightIsOctober2018() {
+        let height = MoneroWallet.trezorRestoreHeight()
+        XCTAssertGreaterThanOrEqual(height, 1_651_347, "2018-09-01 table row")
+        XCTAssertLessThanOrEqual(height, 1_673_031, "2018-10-01 table row")
+        XCTAssertEqual(
+            Calendar(identifier: .gregorian).dateComponents(in: TimeZone(identifier: "UTC")!, from: MoneroWallet.trezorMoneroSupportDate).month,
+            10
+        )
+    }
+
+    // MARK: Duplicate error
+
+    /// The duplicate error for a view-only restore named the seed phrase,
+    /// which a view-only wallet does not have.
+    func testDuplicateViewOnlyNamesTheAddress() async throws {
+        let manager = WalletManager()
+        try await manager.restoreViewOnlyWallet(name: "Fund", address: address, viewKey: viewKey, pin: pin)
+
+        do {
+            try await manager.restoreViewOnlyWallet(name: "Again", address: address, viewKey: viewKey, pin: pin)
+            XCTFail("The same address twice is a duplicate")
+        } catch let error as WalletError {
+            XCTAssertEqual(error, .duplicateAddress(existingName: "Fund"))
+            let text = try XCTUnwrap(error.errorDescription)
+            XCTAssertTrue(text.contains("Fund"), text)
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("seed"), text)
+        }
     }
 }

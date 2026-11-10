@@ -361,7 +361,7 @@ struct PairTrezorView: View {
             Spacer().frame(height: 16)
             Text("When was the Trezor wallet created?")
                 .font(.headline)
-            Text("An accurate date speeds up scanning. Skip to scan from genesis.")
+            Text("An accurate date speeds up scanning. Skip to scan from October 2018, when Trezor added Monero.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -1331,6 +1331,132 @@ final class NodeChangeRestartTests: XCTestCase {
     }
 }
 
+// MARK: - Reset Sync Data for view-only and Trezor wallets
+
+/// Reset Sync Data failed with "No wallet to reset" for view-only and Trezor
+/// wallets: it read the seed, and they keep none. Now they open again from
+/// their view keys at their own restore height, after their cache is gone.
+/// No wallet2 runs, and the node is a closed local port.
+@MainActor
+final class KeyOnlyResetSyncTests: XCTestCase {
+
+    private let pin = "123456"
+    private let trezor = WalletSource.hardware(.trezor(TrezorBinding(model: "Safe 7", deviceId: "T1")))
+    private var savedSettings: SavedNodeSettings!
+    private var madeDirs: [URL] = []
+
+    override func setUp() async throws {
+        savedSettings = SavedNodeSettings()
+        ["selectedNodeURL", "customNodes", "isTestnet"].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+    }
+
+    override func tearDown() async throws {
+        madeDirs.forEach { try? FileManager.default.removeItem(at: $0) }
+        savedSettings.restore()
+    }
+
+    /// A cache dir with a wallet file in it, where MoneroKit keeps one.
+    private func makeCache(_ id: String) throws -> URL {
+        let appSupport = try XCTUnwrap(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
+        let dir = appSupport.appendingPathComponent("MoneroKit").appendingPathComponent(id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("cache".utf8).write(to: dir.appendingPathComponent(id))
+        madeDirs.append(dir)
+        return dir
+    }
+
+    private func keyOnlyWallet(_ source: WalletSource, deviceWalletId: String? = nil) -> WalletInfo {
+        WalletInfo(id: UUID(), name: "Key only", source: source, createdAt: Date(), restoreHeight: 3_412_345,
+                   syncResetCount: 0, userCreatedSubaddressIndices: [], cachedPrimaryAddress: "44AFFq5k",
+                   cachedBalance: nil, derivedWalletId: "reset-test-view-\(UUID().uuidString)",
+                   deviceWalletId: deviceWalletId)
+    }
+
+    /// A manager with `info` open and its PIN in memory, as after unlock.
+    private func managerRunning(_ info: WalletInfo) async -> (WalletManager, SpyWallet) {
+        UserDefaults.standard.set("http://localhost:1", forKey: "selectedNodeURL")
+        let manager = WalletManager()
+        manager.activeWallet = info
+        manager.isUnlocked = true
+        manager.setCurrentPinForTesting(pin)
+        let first = SpyWallet()
+        manager.openRestartedWalletForTesting = { _ in first }
+        XCTAssertTrue(manager.restartActiveWallet(with: .viewKeys(walletId: info.id, pin: pin)))
+        await manager.restartTask?.value
+        XCTAssertTrue(manager.moneroWallet === first)
+        return (manager, first)
+    }
+
+    private func assertResetRescans(_ info: WalletInfo, caches: [URL], file: StaticString = #filePath, line: UInt = #line) async throws {
+        let (manager, old) = await managerRunning(info)
+        manager.balance = 5
+        manager.unlockedBalance = 5
+        let events = EventLog()
+        let stop = Gate()
+        old.stopGate = stop
+        old.log = events.add
+        var openedWith: WalletManager.RestartKeys?
+        let reopened = SpyWallet()
+        manager.openRestartedWalletForTesting = { keys in
+            openedWith = keys
+            events.add(caches.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } ? "open, cache gone" : "open, cache left")
+            return reopened
+        }
+        manager.resetSyncData()
+
+        XCTAssertEqual(manager.syncState, .connecting, file: file, line: line)
+        XCTAssertEqual(manager.balance, 0, file: file, line: line)
+        XCTAssertEqual(manager.unlockedBalance, 0, file: file, line: line)
+        await Task.yield()
+        for cache in caches {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: cache.path), "The cache stays while the old wallet runs", file: file, line: line)
+        }
+        stop.open()
+        await manager.restartTask?.value
+
+        XCTAssertEqual(events.items, ["stop", "stopped", "open, cache gone"], file: file, line: line)
+        XCTAssertEqual(openedWith, .viewKeys(walletId: info.id, pin: pin), "Opens from the view keys, never a seed", file: file, line: line)
+        XCTAssertTrue(manager.moneroWallet === reopened, file: file, line: line)
+        let after = try XCTUnwrap(manager.activeWallet, file: file, line: line)
+        XCTAssertEqual(after.restoreHeight, info.restoreHeight, "Scans from its own restore height", file: file, line: line)
+        XCTAssertEqual(after.derivedWalletId, info.derivedWalletId, "Same cache id: it comes from the keys", file: file, line: line)
+        XCTAssertEqual(after.syncResetCount, info.syncResetCount, file: file, line: line)
+        XCTAssertEqual(after.source, info.source, file: file, line: line)
+    }
+
+    func testViewOnlyResetRescansFromItsViewKeys() async throws {
+        let info = keyOnlyWallet(.viewOnly)
+        let cache = try makeCache(try XCTUnwrap(info.derivedWalletId))
+
+        try await assertResetRescans(info, caches: [cache])
+    }
+
+    /// The Trezor session cache goes too, so the next session scans again.
+    func testTrezorResetRescansWithoutTheDevice() async throws {
+        let info = keyOnlyWallet(trezor, deviceWalletId: "reset-test-full-\(UUID().uuidString)")
+        let viewCache = try makeCache(try XCTUnwrap(info.derivedWalletId))
+        let fullCache = try makeCache(try XCTUnwrap(info.deviceWalletId))
+
+        try await assertResetRescans(info, caches: [viewCache, fullCache])
+    }
+
+    func testResetWithoutThePinChangesNothing() async throws {
+        let info = keyOnlyWallet(.viewOnly)
+        let cache = try makeCache(try XCTUnwrap(info.derivedWalletId))
+        let (manager, old) = await managerRunning(info)
+        manager.setCurrentPinForTesting(nil)
+        manager.balance = 5
+
+        manager.resetSyncData()
+        await manager.restartTask?.value
+
+        XCTAssertEqual(manager.syncState, .error(String(localized: "No wallet to reset")))
+        XCTAssertTrue(manager.moneroWallet === old)
+        XCTAssertEqual(manager.balance, 5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cache.path))
+    }
+}
+
 // MARK: - Lock during a wallet open
 
 /// A lock that comes in while a wallet opens holds: the app stays locked, and

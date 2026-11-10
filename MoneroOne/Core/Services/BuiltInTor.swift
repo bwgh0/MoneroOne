@@ -13,11 +13,27 @@ enum BuiltInTorConfig {
     /// at each start. So it is never 9050, the port of a system tor.
     static let socksPort = "127.0.0.1:auto"
 
+    /// The torrc in the app bundle. It sets nothing.
+    static let torrcResource = "torrc"
+
+    /// The path of `torrcResource`. Read-only, and signed with the app.
+    static func bundledTorrc(in bundle: Bundle = .main) throws -> String {
+        guard let path = bundle.path(forResource: torrcResource, ofType: nil) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return path
+    }
+
     /// The arguments for `tor_run_main`. `ipv6Only` is true on a network
-    /// with no IPv4 address (NAT64, as App Review uses).
-    static func arguments(dataDirectory: String, ipv6Only: Bool) -> [String] {
+    /// with no IPv4 address (NAT64, as App Review uses). `torrc` is the
+    /// bundled torrc: with no `-f`, tor reads `~/.torrc`, and HOME is the
+    /// app container, which another app that escapes its sandbox can
+    /// write. The defaults file is the same empty one.
+    static func arguments(dataDirectory: String, ipv6Only: Bool, torrc: String) -> [String] {
         var arguments = [
             "tor",
+            "-f", torrc,
+            "--defaults-torrc", torrc,
             "--ignore-missing-torrc",
             "--DataDirectory", dataDirectory,
             "--SocksPort", socksPort,
@@ -642,7 +658,8 @@ final class BuiltInTor: ObservableObject {
     nonisolated static func defaultArguments() throws -> [String] {
         let directory = try BuiltInTorConfig.dataDirectory()
         return BuiltInTorConfig.arguments(dataDirectory: directory.path,
-                                          ipv6Only: BuiltInTorConfig.networkIsIPv6Only())
+                                          ipv6Only: BuiltInTorConfig.networkIsIPv6Only(),
+                                          torrc: try BuiltInTorConfig.bundledTorrc())
     }
 
     var isEnabled: Bool { TorNetwork.isEnabled(defaults) }

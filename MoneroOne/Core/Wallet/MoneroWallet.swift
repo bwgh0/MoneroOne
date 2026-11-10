@@ -49,6 +49,10 @@ class MoneroWallet: ObservableObject {
 
     // MARK: - Private
     private var kit: MoneroKit.Kit?
+    /// The cache id of the files `kit` opens, for their Keychain record.
+    private var walletFileCacheId: String?
+    /// True once this session saved the opened file's record.
+    private var walletFileRecorded = false
     /// The node the kit connects to, with the login and the proxy it uses.
     private var node: MoneroKit.Node?
 
@@ -84,12 +88,15 @@ class MoneroWallet: ObservableObject {
         let reachability = reachabilityManager
         let rate = coinRate
         let (newKit, initialBalance, initialAddress, initialState, initialSubaddrs, initialTransactions) = try await Task.detached {
+            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId)
             let kit = try MoneroKit.Kit(
                 wallet: credentials,
                 account: 0,
                 restoreHeight: startHeight,
                 walletId: walletId,
-                walletPassword: try KeychainStorage().walletFilePassword(cacheId: walletId),
+                walletPassword: file.password,
+                allowLegacyPassword: file.allowLegacyPassword,
+                expectedPrimaryAddress: file.expectedPrimaryAddress,
                 node: walletNode,
                 networkType: networkType,
                 reachabilityManager: reachability,
@@ -112,6 +119,8 @@ class MoneroWallet: ObservableObject {
 
         self.node = walletNode
         kit = newKit
+        walletFileCacheId = walletId
+        walletFileRecorded = false
         setupKit(initialBalance: initialBalance, initialAddress: initialAddress, initialState: initialState, initialSubaddrs: initialSubaddrs, initialTransactions: initialTransactions)
     }
 
@@ -136,12 +145,15 @@ class MoneroWallet: ObservableObject {
         let reachability = reachabilityManager
         let rate = coinRate
         let (newKit, initialBalance, initialAddress, initialState, initialSubaddrs, initialTransactions) = try await Task.detached {
+            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId)
             let kit = try MoneroKit.Kit(
                 wallet: .trezor(deviceName: deviceName),
                 account: 0,
                 restoreHeight: restoreHeight,
                 walletId: walletId,
-                walletPassword: try KeychainStorage().walletFilePassword(cacheId: walletId),
+                walletPassword: file.password,
+                allowLegacyPassword: file.allowLegacyPassword,
+                expectedPrimaryAddress: file.expectedPrimaryAddress,
                 node: walletNode,
                 networkType: networkType,
                 reachabilityManager: reachability,
@@ -154,6 +166,8 @@ class MoneroWallet: ObservableObject {
 
         self.node = walletNode
         kit = newKit
+        walletFileCacheId = walletId
+        walletFileRecorded = false
         setupKit(initialBalance: initialBalance, initialAddress: initialAddress, initialState: initialState, initialSubaddrs: initialSubaddrs, initialTransactions: initialTransactions)
     }
 
@@ -166,12 +180,15 @@ class MoneroWallet: ObservableObject {
         let reachability = reachabilityManager
         let rate = coinRate
         let (newKit, initialBalance, initialAddress, initialState, initialSubaddrs, initialTransactions) = try await Task.detached {
+            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId)
             let kit = try MoneroKit.Kit(
                 wallet: .watch(address: address, viewKey: viewKey),
                 account: 0,
                 restoreHeight: restoreHeight,
                 walletId: walletId,
-                walletPassword: try KeychainStorage().walletFilePassword(cacheId: walletId),
+                walletPassword: file.password,
+                allowLegacyPassword: file.allowLegacyPassword,
+                expectedPrimaryAddress: file.expectedPrimaryAddress,
                 node: walletNode,
                 networkType: networkType,
                 reachabilityManager: reachability,
@@ -185,6 +202,8 @@ class MoneroWallet: ObservableObject {
 
         self.node = walletNode
         kit = newKit
+        walletFileCacheId = walletId
+        walletFileRecorded = false
         setupKit(initialBalance: initialBalance, initialAddress: initialAddress, initialState: initialState, initialSubaddrs: initialSubaddrs, initialTransactions: initialTransactions)
     }
 
@@ -981,6 +1000,24 @@ class MoneroWallet: ObservableObject {
     }
 }
 
+// MARK: - Wallet file record
+
+extension MoneroWallet {
+    /// Once the kit opened its file, keep the address wallet2 read and
+    /// whether the file is re-keyed in the Keychain (`WalletFileRecords`).
+    /// The kit lists its addresses right after the open.
+    fileprivate func recordWalletFile() {
+        guard !walletFileRecorded, let kit, let cacheId = walletFileCacheId else { return }
+        let address = kit.openedPrimaryAddress
+        guard !address.isEmpty else { return }
+        walletFileRecorded = true
+        let keyed = kit.walletFileUsesWalletPassword
+        Task.detached(priority: .utility) {
+            WalletFileRecords.shared.noteOpened(cacheId: cacheId, primaryAddress: address, fileUsesWalletPassword: keyed)
+        }
+    }
+}
+
 // MARK: - MoneroKitDelegate
 
 extension MoneroWallet: MoneroKitDelegate {
@@ -990,6 +1027,7 @@ extension MoneroWallet: MoneroKitDelegate {
         #endif
         Task { @MainActor in
             self.subaddresses = subaddresses
+            self.recordWalletFile()
         }
     }
 

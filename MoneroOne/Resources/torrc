@@ -1,0 +1,2 @@
+# Built-in tor reads this file and no other torrc: its settings come
+# from the command line only (BuiltInTorConfig.arguments).

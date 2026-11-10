@@ -435,6 +435,8 @@ struct SendFlowView: View {
                 header: isTransfer ? TransferPartiesCard(selected: transferTarget, onSelect: chooseTransferTarget) : nil,
                 recipientReady: !isTransfer || transferTarget != nil,
                 unlockedBalance: walletManager.displayUnlockedBalance,
+                balance: walletManager.displayBalance,
+                unlockMinutes: SendAmountStep.unlockMinutes(for: walletManager.transactions, daemonHeight: walletManager.daemonHeight),
                 priceService: priceService,
                 amountPrefill: $amountPrefill,
                 paymentRequest: shownPaymentRequest,

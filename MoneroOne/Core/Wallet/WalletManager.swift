@@ -2026,19 +2026,23 @@ class WalletManager: ObservableObject {
 
         // Reject if an existing wallet already tracks this address
         if let existing = wallets.first(where: { $0.cachedPrimaryAddress == trimmedAddress }) {
-            throw WalletError.duplicateWallet(existingName: existing.name)
+            throw WalletError.duplicateAddress(existingName: existing.name)
         }
 
         let candidateDerivedId = MoneroWallet.viewOnlyCacheId(address: trimmedAddress, viewKey: trimmedViewKey, networkType: networkType)
         // Belt-and-braces collision check against a previously restored
         // view-only wallet that didn't have `cachedPrimaryAddress` populated.
         if let existing = wallets.first(where: { $0.derivedWalletId == candidateDerivedId }) {
-            throw WalletError.duplicateWallet(existingName: existing.name)
+            throw WalletError.duplicateAddress(existingName: existing.name)
         }
 
         var height: UInt64 = 0
         if let date = restoreDate {
             height = UInt64(RestoreHeight.getHeight(date: date))
+        } else if case .hardware = source {
+            // "I don't know the date": no Trezor account predates its
+            // Monero support, so scan from there, not from block 0.
+            height = MoneroWallet.trezorRestoreHeight()
         }
 
         // Prove the view key belongs to the address, so a wrong key fails
@@ -3712,8 +3716,10 @@ class WalletManager: ObservableObject {
     }
 
     /// Starts the restart with `keys`. Internal for tests.
+    /// `clearingCaches` are cache ids to delete after the old wallet has
+    /// stopped and before the new one opens (Reset Sync Data).
     @discardableResult
-    func restartActiveWallet(with keys: RestartKeys) -> Bool {
+    func restartActiveWallet(with keys: RestartKeys, clearingCaches: [String] = []) -> Bool {
         guard let walletId = activeWallet?.id else { return false }
 
         let nodeURL = UserDefaults.standard.string(forKey: isTestnet ? "selectedTestnetNodeURL" : "selectedNodeURL") ?? "default"
@@ -3743,6 +3749,12 @@ class WalletManager: ObservableObject {
             // refresh thread has joined, so the new wallet doesn't share
             // process-global C++ state with a still-running old one.
             await oldWallet?.stopAsync()
+
+            // Before the cancel check: a restart that supersedes this one
+            // waits for it, so its open still finds the cache gone.
+            for cacheId in clearingCaches {
+                self.clearWalletCache(walletCacheId: cacheId)
+            }
 
             // Another restart superseded this one
             guard !Task.isCancelled else { return }
@@ -3949,6 +3961,15 @@ class WalletManager: ObservableObject {
     // MARK: - Reset Sync
 
     func resetSyncData() {
+        if let info = activeWallet {
+            switch info.source {
+            case .viewOnly, .hardware:
+                resetKeyOnlySyncData(info)
+                return
+            case .seed:
+                break
+            }
+        }
         guard let seed = currentSeed, var info = activeWallet else {
             syncState = .error(String(localized: "No wallet to reset"))
             return
@@ -4007,6 +4028,34 @@ class WalletManager: ObservableObject {
                 self.syncState = .error(String(localized: "Failed to restart wallet: \(error.localizedDescription)"))
             }
         }
+    }
+
+    /// Reset Sync Data for a view-only or Trezor wallet, which holds no
+    /// seed. It opens again from the address and view key in the Keychain,
+    /// at its own restore height, as unlock does. Its cache id comes from
+    /// those keys (no reset counter), and wallet2 reopens an existing cache
+    /// as-is, so the cache goes once the old wallet has stopped. A Trezor
+    /// wallet's session cache goes too, so its next session scans again.
+    private func resetKeyOnlySyncData(_ info: WalletInfo) {
+        guard let keys = Self.restartKeys(for: info, isUnlocked: isUnlocked, currentSeed: nil,
+                                          currentPin: currentPin, hardwareSession: hardwareSessionState,
+                                          isSwitchingWallet: isSwitchingWallet),
+              case .viewKeys = keys
+        else {
+            syncState = .error(String(localized: "No wallet to reset"))
+            return
+        }
+
+        // The rescan's sync sets the Money arrives baseline again, with
+        // no moment.
+        MoneyArrivalStore().forgetBaseline(walletId: info.id, network: MoneyArrivalStore.network(isTestnet: isTestnet))
+
+        balance = 0
+        unlockedBalance = 0
+        transactions = []
+
+        let caches = [info.derivedWalletId, info.deviceWalletId].compactMap { $0 }
+        restartActiveWallet(with: keys, clearingCaches: caches)
     }
 
     private func clearWalletCache(walletCacheId: String) {
@@ -4533,6 +4582,8 @@ enum WalletError: LocalizedError, Equatable {
     case biometricFailed
     case seedMismatch
     case duplicateWallet(existingName: String)
+    /// A view-only or hardware restore whose address another wallet tracks.
+    case duplicateAddress(existingName: String)
     case invalidViewKey
     case walletMismatch
     case viewOnlyCannotSend
@@ -4553,6 +4604,7 @@ enum WalletError: LocalizedError, Equatable {
         case .biometricFailed: return String(localized: "Biometric authentication failed")
         case .seedMismatch: return String(localized: "Seed phrase doesn't match current wallet")
         case .duplicateWallet(let name): return String(localized: "This seed phrase is already used by \"\(name)\"", comment: "Wallet name in quotes")
+        case .duplicateAddress(let name): return String(localized: "This address is already used by \"\(name)\"", comment: "Wallet name in quotes")
         case .invalidViewKey: return String(localized: "View key doesn't match this address")
         case .walletMismatch: return String(localized: "Active wallet changed — please retry")
         case .viewOnlyCannotSend: return String(localized: "View-only wallets cannot send transactions")

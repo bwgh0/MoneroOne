@@ -15689,96 +15689,96 @@
         }
       }
     },
-    "An accurate date speeds up scanning. Skip to scan from genesis." : {
+    "An accurate date speeds up scanning. Skip to scan from October 2018, when Trezor added Monero." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein genaues Datum beschleunigt den Scan. Überspringe es, um ab dem Genesis-Block zu scannen."
+            "value" : "Ein genaues Datum beschleunigt den Scan. Überspringe es, um ab Oktober 2018 zu scannen, als Trezor Monero hinzugefügt hat."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una fecha precisa acelera el escaneo. Omite este paso para escanear desde el bloque génesis."
+            "value" : "Una fecha precisa acelera el escaneo. Omite este paso para escanear desde octubre de 2018, cuando Trezor añadió Monero."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Une date précise accélère l’analyse. Passez cette étape pour analyser depuis le bloc de genèse."
+            "value" : "Une date précise accélère l’analyse. Passez cette étape pour analyser depuis octobre 2018, quand Trezor a ajouté Monero."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una data precisa velocizza la scansione. Salta per scansionare dal blocco genesi."
+            "value" : "Una data precisa velocizza la scansione. Salta per scansionare da ottobre 2018, quando Trezor ha aggiunto Monero."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正確な日付を指定するとスキャンが速くなります。スキップするとジェネシスブロックからスキャンします。"
+            "value" : "正確な日付を指定するとスキャンが速くなります。スキップすると、TrezorがMoneroに対応した2018年10月からスキャンします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "정확한 날짜를 입력하면 스캔이 빨라집니다. 건너뛰면 제네시스 블록부터 스캔합니다."
+            "value" : "정확한 날짜를 입력하면 스캔이 빨라집니다. 건너뛰면 Trezor가 Monero를 지원하기 시작한 2018년 10월부터 스캔합니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Een juiste datum versnelt het scannen. Sla over om vanaf het genesisblok te scannen."
+            "value" : "Een juiste datum versnelt het scannen. Sla over om te scannen vanaf oktober 2018, toen Trezor Monero toevoegde."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dokładna data przyspiesza skanowanie. Pomiń, aby skanować od pierwszego bloku."
+            "value" : "Dokładna data przyspiesza skanowanie. Pomiń, aby skanować od października 2018, kiedy Trezor dodał Monero."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uma data precisa acelera a varredura. Pule para escanear desde o bloco gênese."
+            "value" : "Uma data precisa acelera a varredura. Pule para escanear desde outubro de 2018, quando a Trezor adicionou Monero."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O dată exactă accelerează scanarea. Omite pentru a scana de la blocul geneză."
+            "value" : "O dată exactă accelerează scanarea. Omite pentru a scana din octombrie 2018, când Trezor a adăugat Monero."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Точная дата ускоряет сканирование. Пропустите этот шаг, чтобы сканировать с первого блока."
+            "value" : "Точная дата ускоряет сканирование. Пропустите этот шаг, чтобы сканировать с октября 2018 года, когда Trezor добавил Monero."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doğru bir tarih taramayı hızlandırır. Başlangıç bloğundan taramak için atlayın."
+            "value" : "Doğru bir tarih taramayı hızlandırır. Trezor’un Monero’yu eklediği Ekim 2018’den taramak için atlayın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Точна дата пришвидшує сканування. Пропустіть, щоб сканувати з першого блоку."
+            "value" : "Точна дата пришвидшує сканування. Пропустіть, щоб сканувати з жовтня 2018 року, коли Trezor додав Monero."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "准确的日期可以加快扫描。跳过则从创世区块开始扫描。"
+            "value" : "准确的日期可以加快扫描。跳过则从 2018 年 10 月（Trezor 开始支持 Monero 时）开始扫描。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "準確的日期可加快掃描。略過則從創世區塊開始掃描。"
+            "value" : "準確的日期可加快掃描。略過則從 2018 年 10 月（Trezor 開始支援 Monero 時）開始掃描。"
           }
         }
       }
@@ -57204,6 +57204,101 @@
         }
       }
     },
+    "More than your available balance" : {
+      "comment" : "Send: under the amount, why Continue is off",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mehr als dein verfügbares Guthaben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más que tu saldo disponible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus que votre solde disponible"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Più del tuo saldo disponibile"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "利用可能な残高を超えています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용 가능한 잔액보다 많습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meer dan je beschikbare saldo"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Więcej niż dostępne saldo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais do que seu saldo disponível"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mai mult decât soldul disponibil"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Больше доступного баланса"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kullanılabilir bakiyenizden fazla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Більше за доступний баланс"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超出可用余额"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超出可用餘額"
+          }
+        }
+      }
+    },
     "Moroccan Dirham" : {
       "comment" : "Currency name",
       "localizations" : {
@@ -92859,6 +92954,436 @@
         }
       }
     },
+    "Some of this amount is still locked" : {
+      "comment" : "Send: under the amount, why Continue is off; funds under 10 confirmations",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Teil dieses Betrags ist noch gesperrt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte de este importe sigue bloqueada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de ce montant est encore verrouillée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte di questo importo è ancora bloccata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この金額の一部はまだロック中です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 금액의 일부가 아직 잠겨 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een deel van dit bedrag is nog vergrendeld"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Część tej kwoty jest jeszcze zablokowana"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte deste valor ainda está bloqueada"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O parte din această sumă este încă blocată"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часть этой суммы ещё заблокирована"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu tutarın bir kısmı hâlâ kilitli"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Частина цієї суми ще заблокована"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此金额的一部分仍在锁定中"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此金額的一部分仍在鎖定中"
+          }
+        }
+      }
+    },
+    "Some of this amount unlocks in about %lld minutes" : {
+      "comment" : "Send: under the amount, why Continue is off; %lld is minutes until locked funds unlock",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ein Teil dieses Betrags wird in etwa %lld Minute entsperrt"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Ein Teil dieses Betrags wird in etwa %lld Minuten entsperrt"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Some of this amount unlocks in about %lld minute"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Some of this amount unlocks in about %lld minutes"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte de este importe se desbloquea en unos %lld minuto"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte de este importe se desbloquea en unos %lld minutos"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte de este importe se desbloquea en unos %lld minutos"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Une partie de ce montant sera déverrouillée dans environ %lld minute"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Une partie de ce montant sera déverrouillée dans environ %lld minutes"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Une partie de ce montant sera déverrouillée dans environ %lld minutes"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte di questo importo si sblocca tra circa %lld minuto"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte di questo importo si sblocca tra circa %lld minuti"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte di questo importo si sblocca tra circa %lld minuti"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "この金額の一部は約%lld分後にロック解除されます"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "이 금액의 일부는 약 %lld분 후에 잠금 해제됩니다"
+                }
+              }
+            }
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Een deel van dit bedrag wordt over ongeveer %lld minuut ontgrendeld"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Een deel van dit bedrag wordt over ongeveer %lld minuten ontgrendeld"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Część tej kwoty odblokuje się za około %lld minutę"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Część tej kwoty odblokuje się za około %lld minuty"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Część tej kwoty odblokuje się za około %lld minut"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Część tej kwoty odblokuje się za około %lld minuty"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte deste valor será desbloqueada em cerca de %lld minuto"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte deste valor será desbloqueada em cerca de %lld minutos"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Parte deste valor será desbloqueada em cerca de %lld minutos"
+                }
+              }
+            }
+          }
+        },
+        "ro" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "O parte din această sumă se deblochează în aproximativ %lld minut"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "O parte din această sumă se deblochează în aproximativ %lld minute"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "O parte din această sumă se deblochează în aproximativ %lld de minute"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Часть этой суммы разблокируется примерно через %lld минуту"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Часть этой суммы разблокируется примерно через %lld минуты"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Часть этой суммы разблокируется примерно через %lld минут"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Часть этой суммы разблокируется примерно через %lld минуты"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bu tutarın bir kısmının kilidi yaklaşık %lld dakika içinde açılır"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Bu tutarın bir kısmının kilidi yaklaşık %lld dakika içinde açılır"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Частина цієї суми розблокується приблизно через %lld хвилину"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Частина цієї суми розблокується приблизно через %lld хвилини"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Частина цієї суми розблокується приблизно через %lld хвилин"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Частина цієї суми розблокується приблизно через %lld хвилини"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "此金额的一部分约 %lld 分钟后解锁"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "此金額的一部分約 %lld 分鐘後解鎖"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Something went wrong" : {
       "localizations" : {
         "de" : {
@@ -99270,6 +99795,101 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此錢包"
+          }
+        }
+      }
+    },
+    "This address is already used by \"%@\"" : {
+      "comment" : "Wallet name in quotes",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Adresse wird bereits von „%@“ verwendet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta dirección ya la usa “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette adresse est déjà utilisée par « %@ »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo indirizzo è già usato da “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアドレスはすでに「%@」で使用されています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 주소는 이미 “%@” 지갑에서 사용 중입니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit adres wordt al gebruikt door ‘%@’"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten adres jest już używany przez „%@”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este endereço já é usado por “%@”"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Această adresă este deja folosită de „%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот адрес уже используется кошельком «%@»"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu adres zaten “%@” tarafından kullanılıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця адреса вже використовується гаманцем «%@»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此地址已被“%@”使用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此地址已被「%@」使用"
           }
         }
       }

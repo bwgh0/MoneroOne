@@ -9,6 +9,7 @@ import LocalAuthentication
 struct RestoreViewKeyView: View {
     @EnvironmentObject var walletManager: WalletManager
     @Environment(\.dismiss) var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("preferredPINLength") private var preferredPINLength = 6
 
     // Multi-wallet parameters — presented from AddWalletView in an unlocked
@@ -102,6 +103,13 @@ struct RestoreViewKeyView: View {
         .phoneColumn()
         .navigationTitle("Restore View-Only")
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            // Back (or the end of the restore) starts the next visit empty.
+            // A snapshot rebuild for the app switcher happens outside
+            // .active and keeps the fields, which is why they are SceneStorage.
+            guard scenePhase == .active else { return }
+            clearFields()
+        }
         .alert("Restore Failed", isPresented: $showErrorAlert) {
             Button("OK") {}
         } message: {
@@ -382,6 +390,16 @@ struct RestoreViewKeyView: View {
         guard let clipboard = UIPasteboard.general.string else { return }
         viewKeyInput = clipboard.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    private func clearFields() {
+        addressInput = ""
+        viewKeyInput = ""
+        walletName = ""
+        walletEmoji = "\u{1F441}"
+        step = .enterKeys
+        walletCreationDateTS = Date().timeIntervalSince1970
+        useCreationDate = true
     }
 
     private func restore() {

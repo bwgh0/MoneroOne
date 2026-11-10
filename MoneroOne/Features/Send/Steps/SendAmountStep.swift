@@ -19,6 +19,11 @@ struct SendAmountStep: View {
     /// False while Transfer has no wallet under To: Continue waits for one.
     var recipientReady = true
     let unlockedBalance: Decimal
+    /// The whole balance, locked funds included. It tells an amount that
+    /// waits on locked funds from one that is more than the wallet has.
+    var balance: Decimal? = nil
+    /// About how many minutes until the locked funds unlock, when known.
+    var unlockMinutes: Int? = nil
     let priceService: PriceService
     /// Where a filled-in amount came from; the step says so above the amount
     /// until the user first edits it.
@@ -39,6 +44,16 @@ struct SendAmountStep: View {
     enum AmountPrefill {
         case qrCode
         case paymentLink
+    }
+
+    /// Why Continue is off for the typed amount: the line under it.
+    enum BlockedReason: Equatable {
+        /// More than the whole balance.
+        case aboveAvailable
+        /// More than Available, but the balance holds it: part of it is in
+        /// transactions under 10 confirmations. `minutes` is when they
+        /// unlock, when known.
+        case locked(minutes: Int?)
     }
 
     /// What changed the amount on this step.
@@ -282,6 +297,7 @@ struct SendAmountStep: View {
                     .accessibilityLabel(isFiatMode
                         ? "\(fiatString.isEmpty ? "0" : fiatString) \(priceService.selectedCurrency.uppercased())"
                         : "\(amountString.isEmpty ? "0" : amountString) XMR")
+                    .accessibilityValue(blockedReasonText ?? "")
                 }
 
                 // Secondary amount + swap button
@@ -318,7 +334,31 @@ struct SendAmountStep: View {
                 }
                 .disabled(priceService.xmrPrice == nil)
                 .accessibilityLabel("Switch between XMR and \(priceService.selectedCurrency.uppercased()) input")
+
+                if let blockedReason, let text = blockedReasonText {
+                    HStack(spacing: 4) {
+                        switch blockedReason {
+                        case .aboveAvailable:
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                                .font(.caption2)
+                        case .locked:
+                            Image(systemName: "clock")
+                                .foregroundStyle(.brand)
+                                .font(.caption2)
+                        }
+                        Text(text)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
+                    .transition(.opacity)
+                    // VoiceOver reads it with the amount.
+                    .accessibilityHidden(true)
+                }
             }
+            .animation(.easeInOut(duration: 0.2), value: blockedReason)
             .frame(maxWidth: .infinity)
             .padding(.vertical, isTight ? 4 : 8)
 
@@ -458,6 +498,45 @@ struct SendAmountStep: View {
         if canContinue { return Text("Proceed to review transaction") }
         if !recipientReady { return Text("Choose a wallet", comment: "Transfer: To before a wallet is chosen") }
         return Text("Enter a valid amount first")
+    }
+
+    private var blockedReason: BlockedReason? {
+        guard recipientReady else { return nil }
+        return Self.blockedReason(amount: Decimal(string: amountString), unlocked: unlockedBalance,
+                                  balance: balance ?? unlockedBalance, unlockMinutes: unlockMinutes)
+    }
+
+    private var blockedReasonText: String? {
+        switch blockedReason {
+        case nil:
+            return nil
+        case .aboveAvailable:
+            return String(localized: "More than your available balance", comment: "Send: under the amount, why Continue is off")
+        case .locked(nil):
+            return String(localized: "Some of this amount is still locked", comment: "Send: under the amount, why Continue is off; funds under 10 confirmations")
+        case .locked(let minutes?):
+            return String(localized: "Some of this amount unlocks in about \(minutes) minutes", comment: "Send: under the amount, why Continue is off; %lld is minutes until locked funds unlock")
+        }
+    }
+
+    /// The line under the amount: nil while the amount can go, or is 0.
+    static func blockedReason(amount: Decimal?, unlocked: Decimal, balance: Decimal, unlockMinutes: Int?) -> BlockedReason? {
+        guard let amount, amount > 0, amount > unlocked else { return nil }
+        return amount > max(balance, unlocked) ? .aboveAvailable : .locked(minutes: unlockMinutes)
+    }
+
+    /// About how many minutes until the last locked transaction unlocks:
+    /// 10 confirmations, a block about every 2 minutes. nil when no
+    /// transaction is locked, or its confirmations are not known yet.
+    static func unlockMinutes(for transactions: [MoneroTransaction], daemonHeight: UInt64) -> Int? {
+        let target = ConfirmationRing.target
+        let blocksLeft = transactions.compactMap { transaction -> Int? in
+            guard transaction.status != .failed,
+                  let confirmations = transaction.counted(at: daemonHeight).confirmations,
+                  confirmations < target else { return nil }
+            return target - max(0, confirmations)
+        }
+        return blocksLeft.max().map { $0 * 2 }
     }
 
     private var canContinue: Bool {

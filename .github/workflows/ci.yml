@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: bwgh0/MoneroKit.Swift
-          ref: 1c4a58e6c2c69d2ad40b5f016bd2758367a6c00e
+          ref: f0c0f98d4d6eb881159ecb85228ab41f5d9f069f
           path: MoneroKit.Swift
           # Need real `.a` content from LFS, not the pointer files.
           lfs: true

@@ -2632,6 +2632,19 @@ final class RestoreHeightLocaleRegressionTests: XCTestCase {
         }
     }
 
+    /// Pair Trezor with "I don't know the date" starts at Trezor's Monero
+    /// support. A Thai or Persian calendar must not move that height.
+    func testTrezorSupportHeightMatchesAcrossLocales() {
+        let baseline = DeviceLocale.with("en_US") { MoneroWallet.trezorRestoreHeight() }
+        XCTAssertGreaterThan(baseline, 1_600_000, "en_US height: \(baseline)")
+
+        for identifier in Self.locales {
+            DeviceLocale.with(identifier) {
+                XCTAssertEqual(MoneroWallet.trezorRestoreHeight(), baseline, identifier)
+            }
+        }
+    }
+
     /// Create Wallet and the sync-height estimate read the height for now.
     /// Height 0 there made a brand-new wallet scan the whole chain.
     func testNewWalletHeightMatchesAcrossLocales() {

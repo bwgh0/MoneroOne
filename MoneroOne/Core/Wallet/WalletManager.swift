@@ -2039,6 +2039,10 @@ class WalletManager: ObservableObject {
         var height: UInt64 = 0
         if let date = restoreDate {
             height = UInt64(RestoreHeight.getHeight(date: date))
+        } else if case .hardware = source {
+            // "I don't know the date": no Trezor account predates its
+            // Monero support, so scan from there, not from block 0.
+            height = MoneroWallet.trezorRestoreHeight()
         }
 
         // Prove the view key belongs to the address, so a wrong key fails

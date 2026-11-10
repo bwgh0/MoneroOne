@@ -15689,96 +15689,96 @@
         }
       }
     },
-    "An accurate date speeds up scanning. Skip to scan from genesis." : {
+    "An accurate date speeds up scanning. Skip to scan from October 2018, when Trezor added Monero." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein genaues Datum beschleunigt den Scan. Überspringe es, um ab dem Genesis-Block zu scannen."
+            "value" : "Ein genaues Datum beschleunigt den Scan. Überspringe es, um ab Oktober 2018 zu scannen, als Trezor Monero hinzugefügt hat."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una fecha precisa acelera el escaneo. Omite este paso para escanear desde el bloque génesis."
+            "value" : "Una fecha precisa acelera el escaneo. Omite este paso para escanear desde octubre de 2018, cuando Trezor añadió Monero."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Une date précise accélère l’analyse. Passez cette étape pour analyser depuis le bloc de genèse."
+            "value" : "Une date précise accélère l’analyse. Passez cette étape pour analyser depuis octobre 2018, quand Trezor a ajouté Monero."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Una data precisa velocizza la scansione. Salta per scansionare dal blocco genesi."
+            "value" : "Una data precisa velocizza la scansione. Salta per scansionare da ottobre 2018, quando Trezor ha aggiunto Monero."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正確な日付を指定するとスキャンが速くなります。スキップするとジェネシスブロックからスキャンします。"
+            "value" : "正確な日付を指定するとスキャンが速くなります。スキップすると、TrezorがMoneroに対応した2018年10月からスキャンします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "정확한 날짜를 입력하면 스캔이 빨라집니다. 건너뛰면 제네시스 블록부터 스캔합니다."
+            "value" : "정확한 날짜를 입력하면 스캔이 빨라집니다. 건너뛰면 Trezor가 Monero를 지원하기 시작한 2018년 10월부터 스캔합니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Een juiste datum versnelt het scannen. Sla over om vanaf het genesisblok te scannen."
+            "value" : "Een juiste datum versnelt het scannen. Sla over om te scannen vanaf oktober 2018, toen Trezor Monero toevoegde."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dokładna data przyspiesza skanowanie. Pomiń, aby skanować od pierwszego bloku."
+            "value" : "Dokładna data przyspiesza skanowanie. Pomiń, aby skanować od października 2018, kiedy Trezor dodał Monero."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uma data precisa acelera a varredura. Pule para escanear desde o bloco gênese."
+            "value" : "Uma data precisa acelera a varredura. Pule para escanear desde outubro de 2018, quando a Trezor adicionou Monero."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O dată exactă accelerează scanarea. Omite pentru a scana de la blocul geneză."
+            "value" : "O dată exactă accelerează scanarea. Omite pentru a scana din octombrie 2018, când Trezor a adăugat Monero."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Точная дата ускоряет сканирование. Пропустите этот шаг, чтобы сканировать с первого блока."
+            "value" : "Точная дата ускоряет сканирование. Пропустите этот шаг, чтобы сканировать с октября 2018 года, когда Trezor добавил Monero."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doğru bir tarih taramayı hızlandırır. Başlangıç bloğundan taramak için atlayın."
+            "value" : "Doğru bir tarih taramayı hızlandırır. Trezor’un Monero’yu eklediği Ekim 2018’den taramak için atlayın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Точна дата пришвидшує сканування. Пропустіть, щоб сканувати з першого блоку."
+            "value" : "Точна дата пришвидшує сканування. Пропустіть, щоб сканувати з жовтня 2018 року, коли Trezor додав Monero."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "准确的日期可以加快扫描。跳过则从创世区块开始扫描。"
+            "value" : "准确的日期可以加快扫描。跳过则从 2018 年 10 月（Trezor 开始支持 Monero 时）开始扫描。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "準確的日期可加快掃描。略過則從創世區塊開始掃描。"
+            "value" : "準確的日期可加快掃描。略過則從 2018 年 10 月（Trezor 開始支援 Monero 時）開始掃描。"
           }
         }
       }

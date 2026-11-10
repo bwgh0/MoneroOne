@@ -904,6 +904,23 @@ class MoneroWallet: ObservableObject {
         return UInt64(max(0, min(withMargin, atBirthday)))
     }
 
+    /// The first day a Trezor could hold Monero: firmware 2.0.8 for the
+    /// Model T (October 2018) was the first with Monero support (trezor-
+    /// firmware core/CHANGELOG.md; tag core/v2.0.8). No Monero account on
+    /// a Trezor is older, so a scan from here finds its whole history.
+    nonisolated static let trezorMoneroSupportDate: Date = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar.date(from: DateComponents(year: 2018, month: 10, day: 1))!
+    }()
+
+    /// The scan start for a Trezor wallet paired with "I don't know the
+    /// date": the restore-height table at `trezorMoneroSupportDate`.
+    /// Locale-safe (the table is Gregorian UTC) and never wallet2's estimate.
+    nonisolated static func trezorRestoreHeight() -> UInt64 {
+        UInt64(max(0, MoneroKit.RestoreHeight.getHeight(date: trezorMoneroSupportDate)))
+    }
+
     // MARK: - Wallet ID
 
     /// Generate a stable wallet ID from seed words - ensures sync data persists across app restarts

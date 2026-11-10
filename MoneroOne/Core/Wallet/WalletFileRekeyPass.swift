@@ -10,6 +10,11 @@ struct WalletFileRecord: Codable, Equatable {
     /// on a file in that folder that opens with the folder name (the
     /// password of builds before 1.1.1) was put there by someone else.
     var rekeyed: Bool
+    /// True once `primaryAddress` is the one the wallet's own keys give (the
+    /// seed or the view-only address in the Keychain), not the file's alone.
+    /// Until then the address is not used for payments: the file can be one
+    /// that another app put there before the first 1.1.1 launch.
+    var addressChecked = false
 }
 
 /// The Keychain records of the wallet files, with a cache in memory.
@@ -29,10 +34,11 @@ final class WalletFileRecords: @unchecked Sendable {
         return read
     }
 
-    /// The wallet's primary address as the Keychain keeps it. Nil when the
-    /// Keychain has none: the address is never taken from the app container.
+    /// The wallet's primary address as the Keychain keeps it, once checked
+    /// against the wallet's keys. Nil when the Keychain has none: the address
+    /// is never taken from the app container.
     func primaryAddress(cacheId: String) -> String? {
-        guard case .found(let record) = read(cacheId: cacheId),
+        guard case .found(let record) = read(cacheId: cacheId), record.addressChecked,
               let address = record.primaryAddress?.trimmingCharacters(in: .whitespacesAndNewlines),
               !address.isEmpty, !NullKeyAddress.isNullKey(address) else { return nil }
         return address
@@ -56,8 +62,10 @@ final class WalletFileRecords: @unchecked Sendable {
 
     /// A Kit opened the file. The address is what wallet2 read: the file's
     /// own when it matched the kept address, else the one the Kit made
-    /// again from the wallet's credentials. A re-key is never undone.
-    func noteOpened(cacheId: String, primaryAddress: String, fileUsesWalletPassword: Bool) {
+    /// again from the wallet's credentials. `matchesKeys`: the Kit checked
+    /// it against the wallet's keys (`Kit.openedAddressMatchesCredentials`).
+    /// A re-key and a check are never undone.
+    func noteOpened(cacheId: String, primaryAddress: String, fileUsesWalletPassword: Bool, matchesKeys: Bool) {
         guard !primaryAddress.isEmpty, !NullKeyAddress.isNullKey(primaryAddress) else { return }
         let current: WalletFileRecord?
         switch read(cacheId: cacheId) {
@@ -65,7 +73,15 @@ final class WalletFileRecords: @unchecked Sendable {
         case .notFound: current = nil
         case .failed: return
         }
-        save(WalletFileRecord(primaryAddress: primaryAddress, rekeyed: (current?.rekeyed ?? false) || fileUsesWalletPassword),
+        if matchesKeys, let kept = current?.primaryAddress, kept != primaryAddress {
+            // The launch pass read another address from the file than the
+            // wallet's keys give: that file was not this wallet's.
+            DiagnosticLog.shared.log("Wallet file record: the file's address was not the wallet's own; the address from its keys is kept")
+        }
+        let checked = matchesKeys || (current?.addressChecked == true && current?.primaryAddress == primaryAddress)
+        save(WalletFileRecord(primaryAddress: primaryAddress,
+                              rekeyed: (current?.rekeyed ?? false) || fileUsesWalletPassword,
+                              addressChecked: checked),
              cacheId: cacheId)
     }
 
@@ -75,13 +91,18 @@ final class WalletFileRecords: @unchecked Sendable {
 
     /// What a Kit needs to open `cacheId`: its Keychain password, whether
     /// the folder-name password may still open the file, and the address
-    /// the file must open to. Throws when the Keychain does not answer, so
-    /// the wallet does not open with less checking.
-    func kitOptions(cacheId: String) throws -> (password: String, allowLegacyPassword: Bool, expectedPrimaryAddress: String?) {
+    /// the file must open to. `keysGiveAddress`: the Kit holds a seed or a
+    /// view-only address, so with no checked address it makes the address
+    /// from those, not from the file (`MoneroCore.addressFromCredentials`).
+    /// A hardware wallet's Kit gets the file's address as the launch pass
+    /// read it. Throws when the Keychain does not answer, so the wallet does
+    /// not open with less checking.
+    func kitOptions(cacheId: String, keysGiveAddress: Bool) throws -> (password: String, allowLegacyPassword: Bool, expectedPrimaryAddress: String?) {
         let password = try KeychainStorage().walletFilePassword(cacheId: cacheId)
         switch read(cacheId: cacheId) {
         case .found(let record):
-            return (password, !record.rekeyed, record.primaryAddress)
+            let expected = record.addressChecked || !keysGiveAddress ? record.primaryAddress : nil
+            return (password, !record.rekeyed, expected)
         case .notFound:
             return (password, true, nil)
         case .failed:
@@ -188,9 +209,13 @@ final class WalletFileRekeyPass: @unchecked Sendable {
 
         switch result {
         case .rekeyed(let address):
-            records.save(WalletFileRecord(primaryAddress: record?.primaryAddress ?? address, rekeyed: true), cacheId: set.cacheId)
+            // The file's address stays unchecked until a Kit opens it with
+            // the wallet's keys (`WalletFileRecord.addressChecked`).
+            records.save(WalletFileRecord(primaryAddress: record?.primaryAddress ?? address, rekeyed: true,
+                                          addressChecked: record?.addressChecked ?? false), cacheId: set.cacheId)
         case .alreadyRekeyed(let address):
-            records.save(WalletFileRecord(primaryAddress: record?.primaryAddress ?? address, rekeyed: true), cacheId: set.cacheId)
+            records.save(WalletFileRecord(primaryAddress: record?.primaryAddress ?? address, rekeyed: true,
+                                          addressChecked: record?.addressChecked ?? false), cacheId: set.cacheId)
         case .noWalletFile, .busy, .deviceWallet, .unreadable, .otherWallet, .failed:
             break
         }

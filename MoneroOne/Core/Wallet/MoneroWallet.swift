@@ -88,7 +88,7 @@ class MoneroWallet: ObservableObject {
         let reachability = reachabilityManager
         let rate = coinRate
         let (newKit, initialBalance, initialAddress, initialState, initialSubaddrs, initialTransactions) = try await Task.detached {
-            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId)
+            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId, keysGiveAddress: true)
             let kit = try MoneroKit.Kit(
                 wallet: credentials,
                 account: 0,
@@ -145,7 +145,7 @@ class MoneroWallet: ObservableObject {
         let reachability = reachabilityManager
         let rate = coinRate
         let (newKit, initialBalance, initialAddress, initialState, initialSubaddrs, initialTransactions) = try await Task.detached {
-            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId)
+            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId, keysGiveAddress: false)
             let kit = try MoneroKit.Kit(
                 wallet: .trezor(deviceName: deviceName),
                 account: 0,
@@ -180,7 +180,7 @@ class MoneroWallet: ObservableObject {
         let reachability = reachabilityManager
         let rate = coinRate
         let (newKit, initialBalance, initialAddress, initialState, initialSubaddrs, initialTransactions) = try await Task.detached {
-            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId)
+            let file = try WalletFileRecords.shared.kitOptions(cacheId: walletId, keysGiveAddress: true)
             let kit = try MoneroKit.Kit(
                 wallet: .watch(address: address, viewKey: viewKey),
                 account: 0,
@@ -1012,8 +1012,10 @@ extension MoneroWallet {
         guard !address.isEmpty else { return }
         walletFileRecorded = true
         let keyed = kit.walletFileUsesWalletPassword
+        let matchesKeys = kit.openedAddressMatchesCredentials
         Task.detached(priority: .utility) {
-            WalletFileRecords.shared.noteOpened(cacheId: cacheId, primaryAddress: address, fileUsesWalletPassword: keyed)
+            WalletFileRecords.shared.noteOpened(cacheId: cacheId, primaryAddress: address, fileUsesWalletPassword: keyed,
+                                                matchesKeys: matchesKeys)
         }
     }
 }

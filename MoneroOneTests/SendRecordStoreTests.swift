@@ -141,10 +141,10 @@ final class SendRecordStoreTests: XCTestCase {
         let a = wallet("A", address: "4aaa")
         let b = wallet("B", address: nil)
 
-        XCTAssertEqual(WalletAddressMatch.wallet(for: " 4aaa\n", wallets: [a, b], activeWalletId: nil, activePrimaryAddress: "")?.id, a.id)
-        XCTAssertNil(WalletAddressMatch.wallet(for: "4bbb", wallets: [a, b], activeWalletId: nil, activePrimaryAddress: ""),
+        XCTAssertEqual(WalletAddressMatch.wallet(for: " 4aaa\n", wallets: [a, b], activeWalletId: nil, activePrimaryAddress: "", keptAddress: { $0.cachedPrimaryAddress })?.id, a.id)
+        XCTAssertNil(WalletAddressMatch.wallet(for: "4bbb", wallets: [a, b], activeWalletId: nil, activePrimaryAddress: "", keptAddress: { $0.cachedPrimaryAddress }),
                      "A wallet with no saved address is never guessed")
-        XCTAssertNil(WalletAddressMatch.wallet(for: "", wallets: [a, b], activeWalletId: nil, activePrimaryAddress: ""))
+        XCTAssertNil(WalletAddressMatch.wallet(for: "", wallets: [a, b], activeWalletId: nil, activePrimaryAddress: "", keptAddress: { $0.cachedPrimaryAddress }))
     }
 
     func testAddressMatchesTheOpenWalletsLiveAddress() {

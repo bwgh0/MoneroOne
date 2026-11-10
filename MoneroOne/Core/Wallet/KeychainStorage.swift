@@ -793,6 +793,7 @@ class KeychainStorage {
     func deleteWalletFilePassword(cacheId: String, folder: URL) {
         guard !FileManager.default.fileExists(atPath: folder.path) else { return }
         SecItemDelete(walletFilePasswordQuery(cacheId: cacheId) as CFDictionary)
+        deleteWalletFileRecord(cacheId: cacheId)
     }
 
     /// Delete the passwords of every cache id that starts with `prefix`
@@ -812,6 +813,7 @@ class KeychainStorage {
             guard let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) else { continue }
             SecItemDelete(walletFilePasswordQuery(cacheId: account) as CFDictionary)
         }
+        deleteWalletFileRecords(cacheIdPrefix: prefix)
     }
 
     private enum WalletFilePasswordRead {
@@ -846,6 +848,89 @@ class KeychainStorage {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.walletFilePasswordService,
+            kSecAttrAccount as String: cacheId
+        ]
+    }
+
+    // MARK: - Wallet file records
+
+    /// One item per wallet2 file set, next to its password. The app
+    /// container holds the wallet's address too (UserDefaults, the GRDB
+    /// database), and another app that can write the container can change
+    /// those. This copy is the one Transfer, payment-link claims and Receive
+    /// use. See `WalletFileRecord`.
+    static let walletFileRecordService = "one.monero.MoneroOne.walletFileRecord"
+
+    enum WalletFileRecordRead: Equatable {
+        case found(WalletFileRecord)
+        case notFound
+        /// The Keychain did not answer (for example before the first unlock
+        /// after a restart).
+        case failed
+    }
+
+    /// A stored value that does not decode counts as missing: only this app
+    /// writes it, and the next open writes it again.
+    func walletFileRecord(cacheId: String) -> WalletFileRecordRead {
+        var query = walletFileRecordQuery(cacheId: cacheId)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        switch SecItemCopyMatching(query as CFDictionary, &result) {
+        case errSecSuccess:
+            guard let data = result as? Data,
+                  let record = try? JSONDecoder().decode(WalletFileRecord.self, from: data) else { return .notFound }
+            return .found(record)
+        case errSecItemNotFound:
+            return .notFound
+        default:
+            return .failed
+        }
+    }
+
+    /// AfterFirstUnlockThisDeviceOnly, as the password: the launch re-key
+    /// reads it before the PIN, and no backup carries it.
+    func saveWalletFileRecord(_ record: WalletFileRecord, cacheId: String) throws {
+        let data = try JSONEncoder().encode(record)
+        let query = walletFileRecordQuery(cacheId: cacheId)
+        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(add as CFDictionary, nil)
+            if status == errSecDuplicateItem {
+                status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            }
+        }
+        guard status == errSecSuccess else { throw KeychainError.saveFailed }
+    }
+
+    func deleteWalletFileRecord(cacheId: String) {
+        SecItemDelete(walletFileRecordQuery(cacheId: cacheId) as CFDictionary)
+        WalletFileRecords.shared.forget(cacheId: cacheId)
+    }
+
+    private func deleteWalletFileRecords(cacheIdPrefix prefix: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.walletFileRecordService,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let items = result as? [[String: Any]] else { return }
+        for item in items {
+            guard let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) else { continue }
+            deleteWalletFileRecord(cacheId: account)
+        }
+    }
+
+    private func walletFileRecordQuery(cacheId: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.walletFileRecordService,
             kSecAttrAccount as String: cacheId
         ]
     }

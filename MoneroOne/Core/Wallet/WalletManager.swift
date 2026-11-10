@@ -1479,6 +1479,9 @@ class WalletManager: ObservableObject {
         checkForExistingWallet()
         refreshWalletsNeedingRestore()
         cleanOrphanedWalletCaches()
+        // After the sweep: re-key the wallet files that are left, in the
+        // background (`WalletFileRekeyPass`).
+        WalletFileRekeyPass.shared.start(first: activeWallet?.derivedWalletId)
         observeTorRoute()
     }
 
@@ -2743,8 +2746,10 @@ class WalletManager: ObservableObject {
                 NSLog("[WalletManager] $subaddresses: count=%d hasValidIdx0=%d primaryAddr.empty=%d", newSubaddresses.count, hasValidIdx0 ? 1 : 0, self.primaryAddress.isEmpty ? 1 : 0)
                 #endif
                 // Update primaryAddress when subaddresses change (polyseed case - addresses populate after wallet opens)
+                // The kit lists only addresses wallet2 derived (or, before the
+                // open, the one the Keychain keeps), so its index 0 wins.
                 if let primary = newSubaddresses.first(where: { $0.index == 0 && !$0.address.isEmpty }) {
-                    if self.primaryAddress.isEmpty {
+                    if self.primaryAddress != primary.address {
                         #if DEBUG
                         NSLog("[WalletManager] SETTING primaryAddress from subaddresses sink")
                         #endif
@@ -2764,7 +2769,7 @@ class WalletManager: ObservableObject {
             .sink { [weak self] _ in
                 guard let self = self, self.activeWallet?.id == boundWalletId else { return }
                 let addr = wallet.primaryAddress
-                if !addr.isEmpty && self.primaryAddress.isEmpty {
+                if !addr.isEmpty && self.primaryAddress != addr {
                     self.primaryAddress = addr
                 }
             }
@@ -2807,6 +2812,9 @@ class WalletManager: ObservableObject {
         let oldWallet = moneroWallet
         moneroWallet = nil
         Task.detached { [oldWallet] in let _ = oldWallet }
+        // The wallet closes: a launch re-key that met an open wallet can
+        // finish the other files now.
+        WalletFileRekeyPass.shared.start(first: activeWallet?.derivedWalletId, after: 5)
 
         currentSeed = nil
         currentPin = nil
@@ -4262,10 +4270,13 @@ class WalletManager: ObservableObject {
         activeWallet = target
         walletStore.setActiveWalletId(target.id)
 
-        // Show cached data instantly
+        // Show cached data instantly. The address comes from the Keychain,
+        // not from the plist: another app that can write the container must
+        // not choose what Receive shows.
         balance = target.cachedBalance ?? 0
-        primaryAddress = target.cachedPrimaryAddress ?? ""
-        address = target.cachedPrimaryAddress ?? ""
+        let keptAddress = WalletFileRecords.shared.primaryAddress(of: target) ?? ""
+        primaryAddress = keptAddress
+        address = keptAddress
         historyHeldForWalletId = nil
         endSyncedHold()
         syncState = .connecting

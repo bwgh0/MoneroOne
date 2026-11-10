@@ -204,28 +204,37 @@ enum SendWalletRecipient {
 }
 
 /// Finds which of this iPhone's wallets owns an address, by the primary
-/// address each wallet saved when it was last open. A wallet that has not
-/// saved one never matches: its address is never guessed.
+/// address the Keychain keeps for each wallet (`WalletFileRecords`). A
+/// wallet with none never matches: its address is never guessed, and never
+/// read from the plist, which another app that can write the container
+/// could change.
 enum WalletAddressMatch {
     static func wallet(
         for address: String,
         wallets: [WalletInfo],
         activeWalletId: UUID?,
-        activePrimaryAddress: String
+        activePrimaryAddress: String,
+        keptAddress: (WalletInfo) -> String? = WalletFileRecords.shared.primaryAddress(of:)
     ) -> WalletInfo? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return wallets.first { wallet in
-            savedAddress(of: wallet, activeWalletId: activeWalletId, activePrimaryAddress: activePrimaryAddress) == trimmed
+            savedAddress(of: wallet, activeWalletId: activeWalletId, activePrimaryAddress: activePrimaryAddress,
+                         keptAddress: keptAddress) == trimmed
         }
     }
 
     /// The wallet's saved primary address: the open wallet's live one, else
-    /// the one it saved when it was last open. Nil when there is none.
-    static func savedAddress(of wallet: WalletInfo, activeWalletId: UUID?, activePrimaryAddress: String) -> String? {
+    /// the one the Keychain keeps for it. Nil when there is none.
+    static func savedAddress(
+        of wallet: WalletInfo,
+        activeWalletId: UUID?,
+        activePrimaryAddress: String,
+        keptAddress: (WalletInfo) -> String? = WalletFileRecords.shared.primaryAddress(of:)
+    ) -> String? {
         let address = wallet.id == activeWalletId && !activePrimaryAddress.isEmpty
             ? activePrimaryAddress
-            : wallet.cachedPrimaryAddress
+            : keptAddress(wallet)
         guard let address, !address.isEmpty else { return nil }
         return address
     }

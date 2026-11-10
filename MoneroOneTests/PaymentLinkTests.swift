@@ -1194,7 +1194,8 @@ final class PaymentLinkTests: XCTestCase {
             wallets: [main, savings, viewOnly, empty, blank, nullKey, otherNetwork],
             active: active,
             activeBalance: 5,
-            isValidAddress: valid
+            isValidAddress: valid,
+            keptAddress: { $0.cachedPrimaryAddress }
         )
         // Wallet switcher order; view-only can receive; no saved address,
         // the null-key address and another network's address are left out.
@@ -1212,14 +1213,16 @@ final class PaymentLinkTests: XCTestCase {
     func testTheOpenWalletIsEligibleWithoutASavedAddress() {
         let main = wallet("Main", address: nil)
         let active = EnvelopeRuntime.Destination(address: "4mainlive", walletName: "Main", walletId: main.id)
-        let list = PaymentLinkClaimDestinations.eligible(wallets: [main], active: active, activeBalance: nil, isValidAddress: valid)
+        let list = PaymentLinkClaimDestinations.eligible(wallets: [main], active: active, activeBalance: nil, isValidAddress: valid,
+                                                              keptAddress: { $0.cachedPrimaryAddress })
         XCTAssertEqual(list.map(\.address), ["4mainlive"])
     }
 
     func testClaimGoesToTheOpenWalletByDefault() {
         let main = wallet("Main", address: "4main")
         let savings = wallet("Savings", address: "4savings")
-        let list = PaymentLinkClaimDestinations.eligible(wallets: [main, savings], active: nil, activeBalance: nil, isValidAddress: valid)
+        let list = PaymentLinkClaimDestinations.eligible(wallets: [main, savings], active: nil, activeBalance: nil, isValidAddress: valid,
+                                                              keptAddress: { $0.cachedPrimaryAddress })
         let choice = PaymentLinkClaimDestinations.defaultChoice(among: list, role: .received, fundingWalletId: main.id.uuidString, activeWalletId: savings.id)
         XCTAssertEqual(choice?.walletId, savings.id)
     }
@@ -1227,7 +1230,8 @@ final class PaymentLinkTests: XCTestCase {
     func testReclaimGoesToTheFundingWalletWhenItCanReceive() {
         let main = wallet("Main", address: "4main")
         let savings = wallet("Savings", address: "4savings")
-        let list = PaymentLinkClaimDestinations.eligible(wallets: [main, savings], active: nil, activeBalance: nil, isValidAddress: valid)
+        let list = PaymentLinkClaimDestinations.eligible(wallets: [main, savings], active: nil, activeBalance: nil, isValidAddress: valid,
+                                                              keptAddress: { $0.cachedPrimaryAddress })
         let funded = PaymentLinkClaimDestinations.defaultChoice(among: list, role: .sent, fundingWalletId: savings.id.uuidString, activeWalletId: main.id)
         XCTAssertEqual(funded?.walletId, savings.id)
         // Lowercase ids from another writer still match.
@@ -1239,7 +1243,8 @@ final class PaymentLinkTests: XCTestCase {
         let main = wallet("Main", address: "4main")
         let removed = UUID()
         let noAddress = wallet("New", address: nil)
-        let list = PaymentLinkClaimDestinations.eligible(wallets: [main, noAddress], active: nil, activeBalance: nil, isValidAddress: valid)
+        let list = PaymentLinkClaimDestinations.eligible(wallets: [main, noAddress], active: nil, activeBalance: nil, isValidAddress: valid,
+                                                              keptAddress: { $0.cachedPrimaryAddress })
         // An old record with no funding wallet.
         XCTAssertEqual(PaymentLinkClaimDestinations.defaultChoice(among: list, role: .sent, fundingWalletId: nil, activeWalletId: main.id)?.walletId, main.id)
         // The funding wallet was removed.

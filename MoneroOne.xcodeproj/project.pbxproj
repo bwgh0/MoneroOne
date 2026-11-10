@@ -169,6 +169,9 @@
 		70E0A00000000000000000B2 /* TorNetworkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F2 /* TorNetworkTests.swift */; };
 		70E0A00000000000000000B3 /* BuiltInTor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F3 /* BuiltInTor.swift */; };
 		70E0A00000000000000000B4 /* BuiltInTorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F4 /* BuiltInTorTests.swift */; };
+		5A0DBE7E00000000000000B1 /* WalletFileRekeyPass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0DBE7E00000000000000F1 /* WalletFileRekeyPass.swift */; };
+		5A0DBE7E00000000000000B2 /* torrc in Resources */ = {isa = PBXBuildFile; fileRef = 5A0DBE7E00000000000000F2 /* torrc */; };
+		5A0DBE7E00000000000000B3 /* WalletFileRekeyPassTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0DBE7E00000000000000F3 /* WalletFileRekeyPassTests.swift */; };
 		70E0A00000000000000000C3 /* CTor in Frameworks */ = {isa = PBXBuildFile; productRef = 70E0A00000000000000000C2 /* CTor */; };
 		70E0A00000000000000000B5 /* TorLicenses in Resources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F5 /* TorLicenses */; };
 		TXSTATUS123456789ABCDEF01 /* MoneroTransaction+Status.swift in Sources */ = {isa = PBXBuildFile; fileRef = TXSTATUSREF12345678ABCDE /* MoneroTransaction+Status.swift */; };
@@ -426,6 +429,9 @@
 		70E0A00000000000000000F2 /* TorNetworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorNetworkTests.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F3 /* BuiltInTor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInTor.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F4 /* BuiltInTorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInTorTests.swift; sourceTree = "<group>"; };
+		5A0DBE7E00000000000000F1 /* WalletFileRekeyPass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletFileRekeyPass.swift; sourceTree = "<group>"; };
+		5A0DBE7E00000000000000F2 /* torrc */ = {isa = PBXFileReference; lastKnownFileType = text; path = torrc; sourceTree = "<group>"; };
+		5A0DBE7E00000000000000F3 /* WalletFileRekeyPassTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletFileRekeyPassTests.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F5 /* TorLicenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TorLicenses; path = TorKit/TorLicenses; sourceTree = SOURCE_ROOT; };
 		TXSTATUSREF12345678ABCDE /* MoneroTransaction+Status.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MoneroTransaction+Status.swift"; sourceTree = "<group>"; };
 		GL3BJBT1LYNYZPYODUN2Z9VQ /* TrustedLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedLocation.swift; sourceTree = "<group>"; };
@@ -552,6 +558,7 @@
 				84E684EE43DA20220CE2D58B /* WalletManagerTests.swift */,
 				CAC4E1D0000000000000F11E /* WalletCacheIdTests.swift */,
 				D1A7F11E5EC2E7000000F001 /* WalletFilePasswordTests.swift */,
+				5A0DBE7E00000000000000F3 /* WalletFileRekeyPassTests.swift */,
 				9A7E1C0D00FF00000000F0FF /* PaymentLinkTests.swift */,
 				9A7E1C0D00FE00000000F0FE /* PaymentLinkV2Tests.swift */,
 				9A7E1C0D00FD00000000F0FD /* PaymentLinkActivityTests.swift */,
@@ -807,6 +814,7 @@
 				D5B417D8D6615D3C56F22085 /* Assets.xcassets */,
 				10CA11E0C9F28D61AAF976B6 /* InfoPlist.xcstrings */,
 				10CA11E0B762CCA121C33098 /* Localizable.xcstrings */,
+				5A0DBE7E00000000000000F2 /* torrc */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -816,6 +824,7 @@
 			children = (
 				D0473A18D6E6F4D2AFB34CBE /* KeychainStorage.swift */,
 				TXSTATUSREF12345678ABCDE /* MoneroTransaction+Status.swift */,
+				5A0DBE7E00000000000000F1 /* WalletFileRekeyPass.swift */,
 				6BE53A66511AA0C64737C553 /* MoneroWallet.swift */,
 				AA0000000000000000000001 /* WalletInfo.swift */,
 				833C5B007D9D33E833CFE48B /* WalletManager.swift */,
@@ -1131,6 +1140,7 @@
 				PRIVACYINFOBUILD1234ABCD /* PrivacyInfo.xcprivacy in Resources */,
 				10CA11E0D780EDC7298FD2E7 /* Localizable.xcstrings in Resources */,
 				70E0A00000000000000000B5 /* TorLicenses in Resources */,
+				5A0DBE7E00000000000000B2 /* torrc in Resources */,
 				10CA11E013C9FC8238B72689 /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1178,6 +1188,7 @@ D4CA1886455E66B7BC4DD4A0 /* AmountFormattingTests.swift in Sources */,
 				5E7D70000000000000000B05 /* ContactStoreTests.swift in Sources */,
 				CAC4E1D0000000000000B01D /* WalletCacheIdTests.swift in Sources */,
 				D1A7F11E5EC2E7000000B001 /* WalletFilePasswordTests.swift in Sources */,
+				5A0DBE7E00000000000000B3 /* WalletFileRekeyPassTests.swift in Sources */,
 				9A7E1C0D00FF00000000B0FF /* PaymentLinkTests.swift in Sources */,
 				9A7E1C0D00FE00000000B0FE /* PaymentLinkV2Tests.swift in Sources */,
 				9A7E1C0D00FD00000000B0FD /* PaymentLinkActivityTests.swift in Sources */,
@@ -1276,6 +1287,7 @@ BCEDC5F2AEF6B50AFDDF334D /* AddPriceAlertView.swift in Sources */,
 				0A1A50000000000000000B02 /* OpenAliasResolver.swift in Sources */,
 				70E0A00000000000000000B1 /* TorNetwork.swift in Sources */,
 				70E0A00000000000000000B3 /* BuiltInTor.swift in Sources */,
+				5A0DBE7E00000000000000B1 /* WalletFileRekeyPass.swift in Sources */,
 				A1B2C3D4E5F60004DEADBEEF /* DiagnosticLog.swift in Sources */,
 				3FA12723C8F524DD76D5080C /* NodeSettingsView.swift in Sources */,
 				84BEB133F2C7D5434D9A865D /* PINEntryView.swift in Sources */,

@@ -365,20 +365,22 @@ struct PaymentLinkClaimDestination: Identifiable, Equatable {
 enum PaymentLinkClaimDestinations {
     /// In wallet switcher order, each at its main address: the open wallet
     /// at the address the runtime read before it stopped, every other
-    /// wallet at its saved one when that is valid on this network. A wallet
+    /// wallet at the one the Keychain keeps for it (`WalletFileRecords`,
+    /// never the plist) when that is valid on this network. A wallet
     /// without one is left out. View-only and hardware wallets can receive,
     /// so they stay in.
     static func eligible(
         wallets: [WalletInfo],
         active: EnvelopeRuntime.Destination?,
         activeBalance: Decimal?,
-        isValidAddress: (String) -> Bool
+        isValidAddress: (String) -> Bool,
+        keptAddress: (WalletInfo) -> String? = WalletFileRecords.shared.primaryAddress(of:)
     ) -> [PaymentLinkClaimDestination] {
         wallets.compactMap { wallet in
             if let active, active.walletId == wallet.id {
                 return PaymentLinkClaimDestination(wallet: wallet, address: active.address, balance: activeBalance, isOpen: true)
             }
-            guard let address = wallet.cachedPrimaryAddress?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let address = keptAddress(wallet)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !address.isEmpty,
                   !NullKeyAddress.isNullKey(address),
                   isValidAddress(address) else { return nil }

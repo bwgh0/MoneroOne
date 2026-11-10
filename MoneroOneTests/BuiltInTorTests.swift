@@ -303,7 +303,7 @@ final class BuiltInTorTests: XCTestCase {
     // MARK: Command line and port choice
 
     func testArgumentsPickAFreePortOn127001() {
-        let arguments = BuiltInTorConfig.arguments(dataDirectory: "/data/Tor", ipv6Only: false)
+        let arguments = BuiltInTorConfig.arguments(dataDirectory: "/data/Tor", ipv6Only: false, torrc: "/app/torrc")
         XCTAssertEqual(arguments.first, "tor")
         XCTAssertEqual(value(after: "--SocksPort", in: arguments), "127.0.0.1:auto")
         XCTAssertFalse(arguments.contains { $0.contains("9050") }, "Never the system tor port")
@@ -314,8 +314,29 @@ final class BuiltInTorTests: XCTestCase {
         XCTAssertNil(value(after: "--ClientUseIPv4", in: arguments))
     }
 
+    /// With no `-f`, tor reads `~/.torrc`, and HOME is the app container,
+    /// which another app that escapes its sandbox can write.
+    func testArgumentsNameTheBundledTorrcOnly() {
+        let arguments = BuiltInTorConfig.arguments(dataDirectory: "/data/Tor", ipv6Only: false, torrc: "/app/torrc")
+        XCTAssertEqual(value(after: "-f", in: arguments), "/app/torrc")
+        XCTAssertEqual(value(after: "--defaults-torrc", in: arguments), "/app/torrc")
+        XCTAssertFalse(arguments.contains("--torrc-file"))
+        XCTAssertFalse(arguments.contains { $0.contains(".torrc") })
+    }
+
+    func testBundledTorrcSetsNothingAndSitsOutsideTheContainer() throws {
+        let path = try BuiltInTorConfig.bundledTorrc()
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        XCTAssertFalse(path.hasPrefix(home + "/"), "the torrc is in the app container")
+        let options = try String(contentsOfFile: path, encoding: .utf8)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        XCTAssertEqual(options, [], "the bundled torrc sets an option")
+    }
+
     func testArgumentsOnAnIPv6OnlyNetwork() {
-        let arguments = BuiltInTorConfig.arguments(dataDirectory: "/data/Tor", ipv6Only: true)
+        let arguments = BuiltInTorConfig.arguments(dataDirectory: "/data/Tor", ipv6Only: true, torrc: "/app/torrc")
         XCTAssertEqual(value(after: "--ClientUseIPv4", in: arguments), "0")
         XCTAssertEqual(value(after: "--ClientUseIPv6", in: arguments), "1")
         XCTAssertEqual(value(after: "--ClientPreferIPv6ORPort", in: arguments), "1")
@@ -612,13 +633,22 @@ final class BuiltInTorTests: XCTestCase {
     /// answers on the control socket, and turns its network off and on.
     /// A second tor does not start. Tor stays in the test process with its
     /// network off: it cannot exit (see `TorEngine`).
+    ///
+    /// A `~/.torrc` in the app container that tor would refuse is there the
+    /// whole time: tor must not read it.
     func testEmbeddedTorAnswersAndTurnsItsNetworkOffAndOn() async throws {
         try XCTSkipIf(BuiltInTor.shared.status != .off, "The app's own tor is running")
         XCTAssertTrue(EmbeddedTorEngine.version.hasPrefix("tor 0.4.9.14"), EmbeddedTorEngine.version)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tor-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let arguments = BuiltInTorConfig.arguments(dataDirectory: directory.path, ipv6Only: false)
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        let containerTorrc = URL(fileURLWithPath: home).appendingPathComponent(".torrc")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: containerTorrc.path), "a ~/.torrc is in the container")
+        try Data("ThisOptionIsPlantedInTheContainer 1\n".utf8).write(to: containerTorrc)
+        defer { try? FileManager.default.removeItem(at: containerTorrc) }
+        let arguments = BuiltInTorConfig.arguments(dataDirectory: directory.path, ipv6Only: false,
+                                                   torrc: try BuiltInTorConfig.bundledTorrc())
 
         let engine = EmbeddedTorEngine()
         let events = EventLog()

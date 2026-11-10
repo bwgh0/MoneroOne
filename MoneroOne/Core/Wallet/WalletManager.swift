@@ -2026,14 +2026,14 @@ class WalletManager: ObservableObject {
 
         // Reject if an existing wallet already tracks this address
         if let existing = wallets.first(where: { $0.cachedPrimaryAddress == trimmedAddress }) {
-            throw WalletError.duplicateWallet(existingName: existing.name)
+            throw WalletError.duplicateAddress(existingName: existing.name)
         }
 
         let candidateDerivedId = MoneroWallet.viewOnlyCacheId(address: trimmedAddress, viewKey: trimmedViewKey, networkType: networkType)
         // Belt-and-braces collision check against a previously restored
         // view-only wallet that didn't have `cachedPrimaryAddress` populated.
         if let existing = wallets.first(where: { $0.derivedWalletId == candidateDerivedId }) {
-            throw WalletError.duplicateWallet(existingName: existing.name)
+            throw WalletError.duplicateAddress(existingName: existing.name)
         }
 
         var height: UInt64 = 0
@@ -4582,6 +4582,8 @@ enum WalletError: LocalizedError, Equatable {
     case biometricFailed
     case seedMismatch
     case duplicateWallet(existingName: String)
+    /// A view-only or hardware restore whose address another wallet tracks.
+    case duplicateAddress(existingName: String)
     case invalidViewKey
     case walletMismatch
     case viewOnlyCannotSend
@@ -4602,6 +4604,7 @@ enum WalletError: LocalizedError, Equatable {
         case .biometricFailed: return String(localized: "Biometric authentication failed")
         case .seedMismatch: return String(localized: "Seed phrase doesn't match current wallet")
         case .duplicateWallet(let name): return String(localized: "This seed phrase is already used by \"\(name)\"", comment: "Wallet name in quotes")
+        case .duplicateAddress(let name): return String(localized: "This address is already used by \"\(name)\"", comment: "Wallet name in quotes")
         case .invalidViewKey: return String(localized: "View key doesn't match this address")
         case .walletMismatch: return String(localized: "Active wallet changed — please retry")
         case .viewOnlyCannotSend: return String(localized: "View-only wallets cannot send transactions")

@@ -1017,4 +1017,23 @@ final class ViewOnlyRestoreTests: XCTestCase {
             10
         )
     }
+
+    // MARK: Duplicate error
+
+    /// The duplicate error for a view-only restore named the seed phrase,
+    /// which a view-only wallet does not have.
+    func testDuplicateViewOnlyNamesTheAddress() async throws {
+        let manager = WalletManager()
+        try await manager.restoreViewOnlyWallet(name: "Fund", address: address, viewKey: viewKey, pin: pin)
+
+        do {
+            try await manager.restoreViewOnlyWallet(name: "Again", address: address, viewKey: viewKey, pin: pin)
+            XCTFail("The same address twice is a duplicate")
+        } catch let error as WalletError {
+            XCTAssertEqual(error, .duplicateAddress(existingName: "Fund"))
+            let text = try XCTUnwrap(error.errorDescription)
+            XCTAssertTrue(text.contains("Fund"), text)
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("seed"), text)
+        }
+    }
 }

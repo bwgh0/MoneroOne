@@ -218,11 +218,14 @@ class WalletManager: ObservableObject {
     }
 
     /// wallet2's commit error for a transaction the node answered and
-    /// refused (`tx_rejected`, a double spend among them, or `daemon_busy`).
-    /// A lost connection or an unknown error may hide a broadcast that
-    /// went through.
+    /// refused (`tx_rejected` or `daemon_busy`): nothing went out. A lost
+    /// connection or an unknown error may hide a broadcast that went
+    /// through. So may a "double spend" refusal: the outputs are already
+    /// spent, maybe by an earlier try of this payment whose answer was lost
+    /// (Android: `SendOutcome.mayHaveGoneOut`).
     nonisolated static func broadcastWasRefused(_ message: String) -> Bool {
         let text = message.lowercased()
+        if text.contains("double spend") { return false }
         return text.contains("was rejected by daemon") || text.contains("daemon is busy")
     }
 

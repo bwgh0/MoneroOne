@@ -318,9 +318,11 @@ struct HardwareSessionSheet: View {
 
     private func failureContent(message: String) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.circle.fill")
+            // A send that may have gone out: its outcome is unknown, so a
+            // yellow caution triangle in place of the red error circle.
+            Image(systemName: failureMayHaveSent ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill")
                 .font(.system(size: 48))
-                .foregroundStyle(.red)
+                .foregroundStyle(failureMayHaveSent ? Color.yellow : Color.red)
             Text(failureMayHaveSent ? WalletManager.sendStatusUnknownTitle : String(localized: "Couldn't complete"))
                 .font(.headline)
             Text(message)

@@ -97,10 +97,11 @@ struct SendStatusStep: View {
                 }
                 .transition(.identity)
 
-            case .error:
-                Image(systemName: "xmark.circle.fill")
+            case .error(_, let mayHaveSent):
+                let look = Self.errorLook(mayHaveSent: mayHaveSent)
+                Image(systemName: look.symbol)
                     .font(.system(size: 80))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(look.tint)
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
 
             default:
@@ -183,11 +184,27 @@ struct SendStatusStep: View {
         .accessibilityHint("Copies the full transaction ID to clipboard")
     }
 
+    /// The error screen's glyph and title color. A send that may have gone
+    /// out has an unknown outcome, not a failure: a yellow caution triangle
+    /// and a title in the label color (brand: text next to a caution glyph
+    /// stays in the label color). A failure keeps the red mark and title.
+    struct ErrorLook: Equatable {
+        let symbol: String
+        let tint: Color
+        let titleColor: Color
+    }
+
+    nonisolated static func errorLook(mayHaveSent: Bool) -> ErrorLook {
+        mayHaveSent
+            ? ErrorLook(symbol: "exclamationmark.triangle.fill", tint: .yellow, titleColor: .primary)
+            : ErrorLook(symbol: "xmark.circle.fill", tint: .red, titleColor: .red)
+    }
+
     private func errorText(message: String, mayHaveSent: Bool) -> some View {
         VStack(spacing: 12) {
             Text(mayHaveSent ? WalletManager.sendStatusUnknownTitle : String(localized: "Transaction Failed"))
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(.red)
+                .foregroundStyle(Self.errorLook(mayHaveSent: mayHaveSent).titleColor)
 
             Text(message)
                 .font(.subheadline)

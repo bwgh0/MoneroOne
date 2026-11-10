@@ -110,6 +110,10 @@ struct MoneroOneApp: App {
                     guard !isBalanceHistoryFixture else { return }
                     TrustedLocationSyncManager.shared.configure(walletManager: walletManager)
                     priceService.priceAlertService = priceAlertService
+                    // The Price widget fetches the price itself only while
+                    // a wallet exists and Use Tor is off.
+                    let manager = walletManager
+                    PriceService.mirrorWidgetPriceFetch { manager.hasWallet }
                     // Defer all price network calls until a wallet exists.
                     // Avoids IP/connection leak on first launch before seed.
                     if walletManager.hasWallet {
@@ -120,6 +124,8 @@ struct MoneroOneApp: App {
                 }
                 .onChange(of: walletManager.hasWallet) { hasWallet in
                     guard !isBalanceHistoryFixture else { return }
+                    let manager = walletManager
+                    PriceService.mirrorWidgetPriceFetch { manager.hasWallet }
                     if hasWallet {
                         priceService.startAutoRefresh()
                         priceHistoryService.startAutoRefresh()
@@ -189,6 +195,9 @@ struct MoneroOneApp: App {
                     pauseSyncForBackground()
                 }
             }
+            // The Price widget's fetch permission, current as the app leaves.
+            let manager = walletManager
+            PriceService.mirrorWidgetPriceFetch { manager.hasWallet }
             // Schedule next price check when going to background.
             // Skip if no wallet exists yet to avoid IP leak before seed.
             if walletManager.hasWallet {
@@ -282,26 +291,39 @@ struct MoneroOneApp: App {
                 task.setTaskCompleted(success: false)
                 return
             }
-            let priceService = await PriceService()
-            let alertService = await PriceAlertService()
-
-            await priceService.fetchPrice()
-
-            if let price = await priceService.xmrPrice {
-                let triggered = await alertService.checkAlerts(
-                    currentPrice: price,
-                    currency: priceService.selectedCurrency
-                )
-                for alert in triggered {
-                    PriceAlertNotificationManager.shared.sendAlert(alert, currentPrice: price)
-                }
-            }
-
+            await runPriceCheck()
             task.setTaskCompleted(success: true)
         }
 
         task.expirationHandler = {
             task.setTaskCompleted(success: false)
+        }
+    }
+
+    /// The background price check: the price, and the samples of the range
+    /// the Price widget shows, loaded at the same time inside the task's
+    /// time. Both save to the widget, so its chart ends at the new price.
+    /// The other saved ranges stay as they are.
+    @MainActor
+    private static func runPriceCheck() async {
+        let priceService = PriceService()
+        let alertService = PriceAlertService()
+
+        async let chart: Void = priceService.fetchChartData(range: WidgetPreferences.priceRange)
+        await priceService.fetchPrice()
+        await chart
+
+        guard let price = priceService.xmrPrice else { return }
+        // The chart can load before the price, and a chart saves to the
+        // widget only with a price: save once more with both.
+        priceService.savePriceWidgetData()
+
+        let triggered = alertService.checkAlerts(
+            currentPrice: price,
+            currency: priceService.selectedCurrency
+        )
+        for alert in triggered {
+            PriceAlertNotificationManager.shared.sendAlert(alert, currentPrice: price)
         }
     }
 }

@@ -824,3 +824,154 @@ final class PriceServiceTests: XCTestCase {
         XCTAssertNil(PortfolioHistory.spokenCount(in: Array(points.prefix(2))))
     }
 }
+
+// MARK: - Widget refresh in the background
+
+/// The Price widget while the app is closed: the background price check
+/// keeps the saved chart ranges, and the widget fetches the price itself
+/// only with a direct route (Use Tor off).
+final class WidgetPriceRefreshTests: XCTestCase {
+
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func series(_ prices: [Double], end: Date) -> WidgetPriceSeries {
+        let times = prices.indices.map { end.addingTimeInterval(Double($0 - prices.count + 1) * 300) }
+        return WidgetPriceSeries(times: times, prices: prices)
+    }
+
+    private func saved(price: Double? = 400, currency: String? = "usd", at: Date?) -> WidgetData {
+        WidgetData(isEnabled: true, currentPrice: price, priceChange24h: 1, priceCurrency: currency, priceLastUpdated: at)
+    }
+
+    private func response(_ quotes: [String: Double], stamped: Date) -> PriceResponse {
+        PriceResponse(quotes: quotes.mapValues { PriceQuote(price: $0, change24h: 2.5) },
+                      timestamp: stamped.timeIntervalSince1970 * 1000)
+    }
+
+    // A save never replaces a saved range with nothing
+
+    func testSaveWithoutARangeKeepsTheSavedRange() {
+        let saved = WidgetPriceCharts(currency: "eur", series: [
+            "1D": series([1, 2, 3], end: now), "7D": series([4, 5], end: now)])
+        let new = WidgetPriceCharts(currency: "eur", series: ["1D": series([6, 7], end: now)])
+        let merged = new.keepingRanges(of: saved)
+        XCTAssertEqual(merged.series["1D"], new.series["1D"], "a new range replaces the saved one")
+        XCTAssertEqual(merged.series["7D"], saved.series["7D"], "a missing range keeps the saved one")
+    }
+
+    func testEmptySaveKeepsEverySavedRange() {
+        let saved = WidgetPriceCharts(currency: "usd", series: [
+            "1D": series([1, 2], end: now), "1M": series([3, 4], end: now)])
+        let merged = WidgetPriceCharts(currency: "usd", series: [:]).keepingRanges(of: saved)
+        XCTAssertEqual(merged, saved)
+    }
+
+    func testSavedRangesInAnotherCurrencyAreDropped() {
+        let saved = WidgetPriceCharts(currency: "usd", series: ["7D": series([1, 2], end: now)])
+        let new = WidgetPriceCharts(currency: "eur", series: ["1D": series([3, 4], end: now)])
+        XCTAssertEqual(new.keepingRanges(of: saved), new)
+        XCTAssertEqual(new.keepingRanges(of: nil), new)
+    }
+
+    // The chart ends at the price shown
+
+    func testNewerPriceBecomesTheChartTipAndSamplesStay() {
+        let s = series([100, 101, 102], end: now)
+        let tipped = s.withTip(at: now.addingTimeInterval(900), price: 110)
+        XCTAssertEqual(Array(tipped.prices.prefix(3)), s.prices, "saved samples are never altered")
+        XCTAssertEqual(Array(tipped.times.prefix(3)), s.times)
+        XCTAssertEqual(tipped.prices.last, 110)
+        XCTAssertEqual(tipped.times.last, now.addingTimeInterval(900))
+    }
+
+    func testPriceNotNewerThanTheLastSampleAddsNoPoint() {
+        let s = series([100, 101], end: now)
+        XCTAssertEqual(s.withTip(at: now, price: 105), s)
+        XCTAssertEqual(s.withTip(at: now.addingTimeInterval(-60), price: 105), s)
+        XCTAssertEqual(s.withTip(at: nil, price: 105), s)
+        XCTAssertEqual(s.withTip(at: now.addingTimeInterval(60), price: .nan), s)
+    }
+
+    // The route check
+
+    func testWidgetMayFetchOnlyOnTheDirectRouteWithAWallet() {
+        let proxy = TorNetwork.Proxy(host: "localhost", port: 9050)
+        XCTAssertTrue(PriceService.widgetMayFetchPrice(hasWallet: true, route: .direct))
+        XCTAssertFalse(PriceService.widgetMayFetchPrice(hasWallet: true, route: .tor(proxy)), "Use Tor on, tor ready")
+        XCTAssertFalse(PriceService.widgetMayFetchPrice(hasWallet: true, route: .blocked), "Use Tor on, tor not ready")
+        XCTAssertFalse(PriceService.widgetMayFetchPrice(hasWallet: false, route: .direct), "no request before a wallet")
+    }
+
+    func testUseTorRoutesNeverAllowAWidgetFetch() {
+        XCTAssertFalse(PriceService.widgetMayFetchPrice(hasWallet: true, route: TorNetwork.route(enabled: true, live: nil)))
+        let live = TorNetwork.Proxy(host: "localhost", port: 9050)
+        XCTAssertFalse(PriceService.widgetMayFetchPrice(hasWallet: true, route: TorNetwork.route(enabled: true, live: live)))
+        XCTAssertTrue(PriceService.widgetMayFetchPrice(hasWallet: true, route: TorNetwork.route(enabled: false, live: live)))
+    }
+
+    // The widget's own fetch
+
+    func testNoRequestWhenTheAppAllowsNone() async {
+        var fetches = 0
+        var writes = 0
+        let outcome = await WidgetPriceRefresh.refresh(
+            allowed: false, now: now,
+            saved: { self.saved(at: self.now.addingTimeInterval(-3600)) },
+            update: { _ in writes += 1 },
+            fetch: { fetches += 1; return self.response(["usd": 410], stamped: self.now) })
+        XCTAssertEqual(outcome, .notAllowed)
+        XCTAssertEqual(fetches, 0, "with Use Tor on the widget makes no request")
+        XCTAssertEqual(writes, 0)
+    }
+
+    func testNoRequestWhileTheSavedPriceIsRecent() async {
+        var fetches = 0
+        let outcome = await WidgetPriceRefresh.refresh(
+            allowed: true, now: now,
+            saved: { self.saved(at: self.now.addingTimeInterval(-120)) },
+            update: { _ in },
+            fetch: { fetches += 1; return self.response(["usd": 410], stamped: self.now) })
+        XCTAssertEqual(outcome, .fresh)
+        XCTAssertEqual(fetches, 0)
+    }
+
+    func testNoRequestBeforeTheAppSavedAPrice() async {
+        var fetches = 0
+        let outcome = await WidgetPriceRefresh.refresh(
+            allowed: true, now: now,
+            saved: { nil }, update: { _ in },
+            fetch: { fetches += 1; return self.response(["usd": 410], stamped: self.now) })
+        XCTAssertEqual(outcome, .noSavedPrice)
+        XCTAssertEqual(fetches, 0)
+    }
+
+    func testStalePriceIsFetchedAndSavedInTheSavedCurrency() async {
+        var data = saved(currency: "eur", at: now.addingTimeInterval(-20 * 60))
+        var fetches = 0
+        let outcome = await WidgetPriceRefresh.refresh(
+            allowed: true, now: now,
+            saved: { data }, update: { $0(&data) },
+            fetch: { fetches += 1; return self.response(["usd": 500, "eur": 420], stamped: self.now) })
+        XCTAssertEqual(outcome, .updated)
+        XCTAssertEqual(fetches, 1)
+        XCTAssertEqual(data.currentPrice, 420)
+        XCTAssertEqual(data.priceChange24h, 2.5)
+        XCTAssertEqual(data.priceCurrency, "eur")
+        XCTAssertEqual(data.priceLastUpdated, now)
+    }
+
+    func testWidgetFetchKeepsTheAppsPriceChecks() {
+        var data = saved(price: 400, at: now.addingTimeInterval(-20 * 60))
+        let before = data.currentPrice
+        XCTAssertFalse(WidgetPriceRefresh.apply(response(["usd": 0.01], stamped: now), to: &data, now: now), "implausible")
+        XCTAssertFalse(WidgetPriceRefresh.apply(response(["usd": 900], stamped: now), to: &data, now: now), "a jump against a recent price")
+        XCTAssertFalse(WidgetPriceRefresh.apply(response(["usd": 410], stamped: now.addingTimeInterval(-7200)), to: &data, now: now), "stale")
+        XCTAssertFalse(WidgetPriceRefresh.apply(response(["eur": 410], stamped: now), to: &data, now: now), "no quote in the saved currency")
+        XCTAssertEqual(data.currentPrice, before)
+
+        // A price from days ago says nothing about one update's move.
+        var old = saved(price: 400, at: now.addingTimeInterval(-3 * 86_400))
+        XCTAssertTrue(WidgetPriceRefresh.apply(response(["usd": 900], stamped: now), to: &old, now: now))
+        XCTAssertEqual(old.currentPrice, 900)
+    }
+}

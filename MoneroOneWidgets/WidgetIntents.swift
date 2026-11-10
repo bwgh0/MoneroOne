@@ -1,31 +1,8 @@
 import AppIntents
 import WidgetKit
 
-/// State that only the widgets keep: the price chart range and whether the
-/// Balance widget hides its amounts. Kept in the App Group; the app never
-/// reads it.
-enum WidgetPreferences {
-    private static let defaults = UserDefaults(suiteName: appGroupIdentifier)
-    private static let priceRangeKey = "widget.priceRange"
-    private static let hidesAmountsKey = "widget.hidesAmounts"
-
-    /// The range every Price widget charts. "1D" until a range is tapped.
-    static var priceRange: String {
-        get {
-            let saved = defaults?.string(forKey: priceRangeKey) ?? ""
-            return WidgetPriceCharts.ranges.contains(saved) ? saved : "1D"
-        }
-        set { defaults?.set(newValue, forKey: priceRangeKey) }
-    }
-
-    static var hidesAmounts: Bool {
-        get { defaults?.bool(forKey: hidesAmountsKey) ?? false }
-        set { defaults?.set(newValue, forKey: hidesAmountsKey) }
-    }
-}
-
 /// A range tap on a Price widget. Changes the chart in place: the widget
-/// reads the samples the app saved and fetches nothing.
+/// reads the samples the app saved and fetches no chart.
 struct SelectPriceRangeIntent: AppIntent {
     static let title: LocalizedStringResource = "Show Price Range"
     static let isDiscoverable = false

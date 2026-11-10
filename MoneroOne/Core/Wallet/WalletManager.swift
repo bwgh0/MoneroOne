@@ -3716,8 +3716,10 @@ class WalletManager: ObservableObject {
     }
 
     /// Starts the restart with `keys`. Internal for tests.
+    /// `clearingCaches` are cache ids to delete after the old wallet has
+    /// stopped and before the new one opens (Reset Sync Data).
     @discardableResult
-    func restartActiveWallet(with keys: RestartKeys) -> Bool {
+    func restartActiveWallet(with keys: RestartKeys, clearingCaches: [String] = []) -> Bool {
         guard let walletId = activeWallet?.id else { return false }
 
         let nodeURL = UserDefaults.standard.string(forKey: isTestnet ? "selectedTestnetNodeURL" : "selectedNodeURL") ?? "default"
@@ -3747,6 +3749,12 @@ class WalletManager: ObservableObject {
             // refresh thread has joined, so the new wallet doesn't share
             // process-global C++ state with a still-running old one.
             await oldWallet?.stopAsync()
+
+            // Before the cancel check: a restart that supersedes this one
+            // waits for it, so its open still finds the cache gone.
+            for cacheId in clearingCaches {
+                self.clearWalletCache(walletCacheId: cacheId)
+            }
 
             // Another restart superseded this one
             guard !Task.isCancelled else { return }
@@ -3953,6 +3961,15 @@ class WalletManager: ObservableObject {
     // MARK: - Reset Sync
 
     func resetSyncData() {
+        if let info = activeWallet {
+            switch info.source {
+            case .viewOnly, .hardware:
+                resetKeyOnlySyncData(info)
+                return
+            case .seed:
+                break
+            }
+        }
         guard let seed = currentSeed, var info = activeWallet else {
             syncState = .error(String(localized: "No wallet to reset"))
             return
@@ -4011,6 +4028,34 @@ class WalletManager: ObservableObject {
                 self.syncState = .error(String(localized: "Failed to restart wallet: \(error.localizedDescription)"))
             }
         }
+    }
+
+    /// Reset Sync Data for a view-only or Trezor wallet, which holds no
+    /// seed. It opens again from the address and view key in the Keychain,
+    /// at its own restore height, as unlock does. Its cache id comes from
+    /// those keys (no reset counter), and wallet2 reopens an existing cache
+    /// as-is, so the cache goes once the old wallet has stopped. A Trezor
+    /// wallet's session cache goes too, so its next session scans again.
+    private func resetKeyOnlySyncData(_ info: WalletInfo) {
+        guard let keys = Self.restartKeys(for: info, isUnlocked: isUnlocked, currentSeed: nil,
+                                          currentPin: currentPin, hardwareSession: hardwareSessionState,
+                                          isSwitchingWallet: isSwitchingWallet),
+              case .viewKeys = keys
+        else {
+            syncState = .error(String(localized: "No wallet to reset"))
+            return
+        }
+
+        // The rescan's sync sets the Money arrives baseline again, with
+        // no moment.
+        MoneyArrivalStore().forgetBaseline(walletId: info.id, network: MoneyArrivalStore.network(isTestnet: isTestnet))
+
+        balance = 0
+        unlockedBalance = 0
+        transactions = []
+
+        let caches = [info.derivedWalletId, info.deviceWalletId].compactMap { $0 }
+        restartActiveWallet(with: keys, clearingCaches: caches)
     }
 
     private func clearWalletCache(walletCacheId: String) {

@@ -722,6 +722,15 @@ class MoneroWallet: ObservableObject {
         return try await send(to: address, amount: .value(piconero), priority: priority, memo: memo, beforeBroadcast: beforeBroadcast)
     }
 
+    /// Refuses a burn address (`NullKeyAddress.isNullKey`: a zero, identity
+    /// or other small-order key in any address form) before anything is
+    /// built. The kit and wallet2 refuse it again.
+    nonisolated static func checkRecipient(_ address: String) throws {
+        guard !NullKeyAddress.isNullKey(address) else {
+            throw MoneroCoreError.transactionSendFailed(String(localized: "Invalid address"))
+        }
+    }
+
     /// Sweeps the whole unlocked balance. Returns the txid of the broadcast
     /// transaction.
     func sendAll(to address: String, priority: SendPriority = .default, memo: String? = nil,
@@ -736,6 +745,7 @@ class MoneroWallet: ObservableObject {
     /// estimate counts one). `send(_:beforeBroadcast:)` broadcasts this
     /// same transaction.
     func prepareSend(to address: String, amount: Decimal?, priority: SendPriority = .default, memo: String? = nil) async throws -> PreparedTransaction {
+        try Self.checkRecipient(address)
         guard let kit = kit else { throw WalletError.notUnlocked }
 
         // Same gate as estimateFee: building needs a daemon connection.
@@ -786,6 +796,7 @@ class MoneroWallet: ObservableObject {
     /// history can lag the broadcast.
     private func send(to address: String, amount: SendAmount, priority: SendPriority, memo: String?,
                       beforeBroadcast: BeforeBroadcast?) async throws -> String {
+        try Self.checkRecipient(address)
         guard let kit = kit else { throw WalletError.notUnlocked }
 
         let prepared = try await Task.detached {
@@ -897,8 +908,10 @@ class MoneroWallet: ObservableObject {
 
     // MARK: - Validation
 
+    /// wallet2's check, and never a burn address (`NullKeyAddress.isNullKey`).
+    /// Every Send entry (typed, pasted, QR, link, contact, OpenAlias) uses it.
     static func isValidAddress(_ address: String, networkType: MoneroKit.NetworkType = .mainnet) -> Bool {
-        MoneroKit.Kit.isValid(address: address, networkType: networkType)
+        !NullKeyAddress.isNullKey(address) && MoneroKit.Kit.isValid(address: address, networkType: networkType)
     }
 
     /// True when `viewKey` is the private view key of `address`: wallet2's

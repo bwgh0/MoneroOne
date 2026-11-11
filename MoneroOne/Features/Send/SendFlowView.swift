@@ -805,6 +805,13 @@ struct SendFlowView: View {
         }
 
         if let addr = walletManager.prefillSendAddress {
+            // Checked as Send checks a typed address: a prefill skips the
+            // address step.
+            guard walletManager.isValidAddress(addr) else {
+                walletManager.prefillSendAddress = nil
+                walletManager.prefillSendAmount = nil
+                return
+            }
             recipientAddress = addr
             recipientInput = addr
             // Filled in, not typed: its row shows at once.

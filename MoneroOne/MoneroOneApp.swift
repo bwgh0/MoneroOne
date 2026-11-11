@@ -70,6 +70,9 @@ struct MoneroOneApp: App {
         // before any wallet starts. Quick no-ops once nothing is left to move.
         NodeCredentialStore.migrateFromUserDefaultsIfNeeded()
         NodeManager.migrateCustomNodeLogins()
+        // The same for the Trusted Locations list (place names and
+        // coordinates).
+        TrustedLocationStore().migrateFromUserDefaultsIfNeeded()
 
         // A saved Tor proxy from before built-in Tor turns the Tor switch on.
         // Then built-in tor starts when the switch is on. Until tor is

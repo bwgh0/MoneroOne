@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import Security
 import UserNotifications
 import SwiftUI
 
@@ -25,6 +26,170 @@ enum TrustedLocationMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Stores the Trusted Locations list (names, coordinates, radii) in the
+/// Keychain. Builds before 1.1.1 kept it as JSON in the app's UserDefaults
+/// plist (key `trustedLocations`), where anyone who can read the app
+/// container, or a device backup, could read the user's places.
+///
+/// The item is AfterFirstUnlockThisDeviceOnly, as the wallet file
+/// passwords and node logins are: background sync at a trusted location
+/// runs while the phone is locked, and no backup or iCloud Keychain
+/// carries it.
+///
+/// Keychain items outlive the app, UserDefaults does not. So a flag in
+/// UserDefaults (`trustedLocationsInKeychain`) says that this install wrote
+/// the item. With no flag the item is a leftover from a deleted install:
+/// the store deletes it and starts with no locations, as the plist did.
+struct TrustedLocationStore {
+    static let service = "one.monero.MoneroOne.trustedLocations"
+    static let account = "locations"
+    /// Where builds before 1.1.1 kept the list.
+    static let legacyDefaultsKey = "trustedLocations"
+    /// True while this install's list is in the Keychain.
+    static let inKeychainKey = "trustedLocationsInKeychain"
+
+    enum KeychainRead: Equatable {
+        case found(Data)
+        case notFound
+        /// The Keychain did not answer (before the first unlock after a
+        /// restart, for example). The item may exist.
+        case failed
+    }
+
+    /// One item's access. `live` is the Keychain; tests pass a fake.
+    struct Keychain {
+        var read: () -> KeychainRead
+        /// True when the write went through.
+        var write: (Data) -> Bool
+        var delete: () -> Void
+
+        static let live = Keychain(
+            read: {
+                var query = baseQuery
+                query[kSecReturnData as String] = true
+                query[kSecMatchLimit as String] = kSecMatchLimitOne
+                var result: AnyObject?
+                switch SecItemCopyMatching(query as CFDictionary, &result) {
+                case errSecSuccess:
+                    guard let data = result as? Data else { return .failed }
+                    return .found(data)
+                case errSecItemNotFound:
+                    return .notFound
+                default:
+                    return .failed
+                }
+            },
+            write: { data in
+                let attributes: [String: Any] = [
+                    kSecValueData as String: data,
+                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                ]
+                var status = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+                if status == errSecItemNotFound {
+                    let add = baseQuery.merging(attributes) { _, new in new }
+                    status = SecItemAdd(add as CFDictionary, nil)
+                }
+                return status == errSecSuccess
+            },
+            delete: {
+                SecItemDelete(baseQuery as CFDictionary)
+            }
+        )
+
+        private static var baseQuery: [String: Any] {
+            [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+            ]
+        }
+    }
+
+    enum Load: Equatable {
+        case loaded([TrustedLocation])
+        /// The list is in the Keychain but the Keychain did not answer.
+        case unavailable
+    }
+
+    var keychain: Keychain = .live
+    var defaults: UserDefaults = .standard
+
+    /// Moves a list that an earlier build left in the plist into the
+    /// Keychain, then removes the plist copy. Safe to run at every launch,
+    /// and safe to stop at any step: the plist copy goes only after the
+    /// Keychain gives the same list back, and while a plist copy exists it
+    /// is the newest list, so a rerun writes it again.
+    ///
+    /// Returns the list it moved, or nil when there was nothing to move or
+    /// the move must wait (the plist copy then stays for the next launch).
+    @discardableResult
+    func migrateFromUserDefaultsIfNeeded() -> [TrustedLocation]? {
+        guard let legacy = defaults.data(forKey: Self.legacyDefaultsKey) else { return nil }
+        // A copy that does not decode loaded as no locations before, too.
+        guard let locations = try? JSONDecoder().decode([TrustedLocation].self, from: legacy) else {
+            defaults.removeObject(forKey: Self.legacyDefaultsKey)
+            return nil
+        }
+        guard save(locations) else {
+            NSLog("[TrustedLocations] Keychain move deferred: the Keychain did not take the list")
+            return nil
+        }
+        defaults.removeObject(forKey: Self.legacyDefaultsKey)
+        NSLog("[TrustedLocations] Moved the list from UserDefaults to the Keychain")
+        return locations
+    }
+
+    /// The saved list. Runs the move first, so the first launch of 1.1.1
+    /// reads the list it just moved.
+    func load() -> Load {
+        if defaults.data(forKey: Self.legacyDefaultsKey) != nil {
+            if let moved = migrateFromUserDefaultsIfNeeded() { return .loaded(moved) }
+            // The move must wait: use the plist copy for this run.
+            if let legacy = defaults.data(forKey: Self.legacyDefaultsKey),
+               let locations = try? JSONDecoder().decode([TrustedLocation].self, from: legacy) {
+                return .loaded(locations)
+            }
+            return .loaded([])
+        }
+        guard defaults.bool(forKey: Self.inKeychainKey) else {
+            // Fresh install, or no locations: drop any leftover item.
+            keychain.delete()
+            return .loaded([])
+        }
+        switch keychain.read() {
+        case .found(let data):
+            return .loaded((try? JSONDecoder().decode([TrustedLocation].self, from: data)) ?? [])
+        case .notFound:
+            return .loaded([])
+        case .failed:
+            return .unavailable
+        }
+    }
+
+    /// Writes the list to the Keychain and reads it back. True only when the
+    /// Keychain gives the same list back. An empty list deletes the item.
+    /// Never writes the plist.
+    @discardableResult
+    func save(_ locations: [TrustedLocation]) -> Bool {
+        guard !locations.isEmpty else {
+            keychain.delete()
+            defaults.set(false, forKey: Self.inKeychainKey)
+            return keychain.read() == .notFound
+        }
+        guard let data = try? JSONEncoder().encode(locations) else { return false }
+        // The flag goes first: a stop between the two steps then leaves a
+        // flag with no item (no locations), never an item that the next
+        // launch takes for a leftover and deletes.
+        defaults.set(true, forKey: Self.inKeychainKey)
+        _ = keychain.write(data)
+        guard case .found(let stored) = keychain.read(),
+              (try? JSONDecoder().decode([TrustedLocation].self, from: stored)) == locations else {
+            return false
+        }
+        return true
+    }
+}
+
 /// Manages trusted location security zones for wallet sync
 /// When trusted locations are configured, the user is warned when syncing outside them
 /// Syncing can optionally be blocked (configurable)
@@ -46,7 +211,10 @@ class TrustedLocationsManager: NSObject, ObservableObject {
 
     // MARK: - Private
 
-    private let storageKey = "trustedLocations"
+    private let store: TrustedLocationStore
+    /// True while the Keychain holds a list it has not given us yet. No
+    /// save runs then, so the stored list is never overwritten.
+    private var loadPending = false
     private var locationManager: CLLocationManager?
     private var hasWarnedOutsideTrustedZone = false
     private var lastWarningTime: Date?
@@ -57,14 +225,24 @@ class TrustedLocationsManager: NSObject, ObservableObject {
     private override init() {
         let raw = UserDefaults.standard.string(forKey: "trustedLocationMode") ?? TrustedLocationMode.warnOnly.rawValue
         self.syncMode = TrustedLocationMode(rawValue: raw) ?? .warnOnly
+        self.store = TrustedLocationStore()
         super.init()
         loadLocations()
+        // A launch before the first unlock (a geofence event after a
+        // restart) cannot read the Keychain. Load once it can.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reloadIfPending() }
+        }
     }
 
     // MARK: - Location Management
 
     /// Add a new trusted location
     func addLocation(_ location: TrustedLocation) {
+        reloadIfPending()
         trustedLocations.append(location)
         saveLocations()
         startMonitoringRegion(location)
@@ -73,6 +251,7 @@ class TrustedLocationsManager: NSObject, ObservableObject {
 
     /// Remove a trusted location
     func removeLocation(_ location: TrustedLocation) {
+        reloadIfPending()
         trustedLocations.removeAll { $0.id == location.id }
         saveLocations()
         stopMonitoringRegion(location)
@@ -81,6 +260,7 @@ class TrustedLocationsManager: NSObject, ObservableObject {
 
     /// Update an existing trusted location
     func updateLocation(_ location: TrustedLocation) {
+        reloadIfPending()
         if let index = trustedLocations.firstIndex(where: { $0.id == location.id }) {
             // Stop monitoring old region
             stopMonitoringRegion(trustedLocations[index])
@@ -236,16 +416,33 @@ class TrustedLocationsManager: NSObject, ObservableObject {
     // MARK: - Persistence
 
     private func loadLocations() {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let locations = try? JSONDecoder().decode([TrustedLocation].self, from: data) else {
-            return
+        switch store.load() {
+        case .loaded(let locations):
+            loadPending = false
+            trustedLocations = locations
+        case .unavailable:
+            loadPending = true
         }
-        trustedLocations = locations
+    }
+
+    private func reloadIfPending() {
+        guard loadPending else { return }
+        loadLocations()
+        guard !loadPending else { return }
+        reevaluateZoneStatus()
+        if !trustedLocations.isEmpty, locationManager != nil {
+            for location in trustedLocations { startMonitoringRegion(location) }
+        }
     }
 
     private func saveLocations() {
-        guard let data = try? JSONEncoder().encode(trustedLocations) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        guard !loadPending else {
+            NSLog("[TrustedLocations] Save skipped: the stored list has not loaded yet")
+            return
+        }
+        if !store.save(trustedLocations) {
+            NSLog("[TrustedLocations] Save failed: the Keychain did not take the list")
+        }
     }
 }
 

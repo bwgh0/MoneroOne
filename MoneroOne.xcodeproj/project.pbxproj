@@ -72,6 +72,7 @@
 		6B3AD2E53A2A967DFDB3A407 /* NodeManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70806977F6367D918B532021 /* NodeManagerTests.swift */; };
 		E2A1B7C4D9F0316A5B8C2E01 /* TrustedLocationStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A1B7C4D9F0316A5B8C2E02 /* TrustedLocationStoreTests.swift */; };
 		F5A6E1B2C3D4E5F60718293A /* FundSafetyGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5A6E1B2C3D4E5F60718293B /* FundSafetyGuardTests.swift */; };
+		A11F2C3D4E5F60718293A4B1 /* AuditFixesIF2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11F2C3D4E5F60718293A4B2 /* AuditFixesIF2Tests.swift */; };
 		70AEC21FC1DFBF2D77A49E15 /* SyncSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21A52926BAFEF95AC6BB226 /* SyncSettingsView.swift */; };
 		7324C5B0F049E590C2DC176D /* WalletIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9698D5ECB87A0302392684C6 /* WalletIntegrationTests.swift */; };
 		79AC7BE8045740D2F375CDAD /* PriceAlertsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BDCBAC09269EA2BCBDEDE3C /* PriceAlertsView.swift */; };
@@ -360,6 +361,7 @@
 		70806977F6367D918B532021 /* NodeManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeManagerTests.swift; sourceTree = "<group>"; };
 		E2A1B7C4D9F0316A5B8C2E02 /* TrustedLocationStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedLocationStoreTests.swift; sourceTree = "<group>"; };
 		F5A6E1B2C3D4E5F60718293B /* FundSafetyGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundSafetyGuardTests.swift; sourceTree = "<group>"; };
+		A11F2C3D4E5F60718293A4B2 /* AuditFixesIF2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditFixesIF2Tests.swift; sourceTree = "<group>"; };
 		73D8C8A112B161D2A874330F /* TransactionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionListView.swift; sourceTree = "<group>"; };
 		7821313ACB80A039D75B32D4 /* AnimatedMoneroLogo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedMoneroLogo.swift; sourceTree = "<group>"; };
 		7821313ACB80A039D75B32D5 /* AnimatedWalletIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedWalletIcon.swift; sourceTree = "<group>"; };
@@ -562,6 +564,7 @@
 				70806977F6367D918B532021 /* NodeManagerTests.swift */,
 				E2A1B7C4D9F0316A5B8C2E02 /* TrustedLocationStoreTests.swift */,
 				F5A6E1B2C3D4E5F60718293B /* FundSafetyGuardTests.swift */,
+				A11F2C3D4E5F60718293A4B2 /* AuditFixesIF2Tests.swift */,
 				09E290A77E7326FFF43ABAB1 /* PriceServiceTests.swift */,
 				9ED5463772B74881993C2E47 /* PriceHistoryTests.swift */,
 				CAC4E1D0000000000000A12Y /* VoiceOverTests.swift */,
@@ -1215,6 +1218,7 @@ D4CA1886455E66B7BC4DD4A0 /* AmountFormattingTests.swift in Sources */,
 				6B3AD2E53A2A967DFDB3A407 /* NodeManagerTests.swift in Sources */,
 				E2A1B7C4D9F0316A5B8C2E01 /* TrustedLocationStoreTests.swift in Sources */,
 				F5A6E1B2C3D4E5F60718293A /* FundSafetyGuardTests.swift in Sources */,
+				A11F2C3D4E5F60718293A4B1 /* AuditFixesIF2Tests.swift in Sources */,
 				F96859B54E738595BB0571EC /* PriceServiceTests.swift in Sources */,
 				761D4B62BC2444DDB2ED62F1 /* PriceHistoryTests.swift in Sources */,
 				CAC4E1D0000000000000A11Y /* VoiceOverTests.swift in Sources */,

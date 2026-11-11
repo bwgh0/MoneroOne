@@ -60,7 +60,9 @@ struct SendFlowView: View {
     /// or closes Send.
     @State private var shownPaymentRequest: WalletManager.PaymentRequest?
 
-    @StateObject private var biometricAuth = BiometricAuthManager()
+    /// Face ID, else the app PIN, before broadcasting. Never the device
+    /// passcode.
+    @StateObject private var approvalGate = PINApprovalGate()
     /// Re-authenticate before broadcasting. On by default: every unlocked
     /// session is otherwise a standing authorization to drain the wallet.
     @AppStorage("requireAuthForSend") private var requireAuthForSend = true
@@ -257,6 +259,12 @@ struct SendFlowView: View {
             proxy.size.width > Self.phoneSheetWidth + 1
         } action: { wide in
             isWideSheet = wide
+        }
+        .pinApprovalSheet(approvalGate)
+        .onChange(of: phase) { _, newPhase in
+            // A link moved the flow off the review: the PIN sheet is for
+            // the payment that review showed.
+            if newPhase != .review { approvalGate.cancel() }
         }
         .sheet(item: $hardwareSheetIntent, onDismiss: handleHardwareSheetDismiss) { intent in
             HardwareSessionSheet(
@@ -516,10 +524,13 @@ struct SendFlowView: View {
                         // out-of-band — the user has to confirm on the device
                         // before it will sign — so only gate software wallets.
                         if requireAuthForSend, !walletManager.requiresHardwareSession {
-                            let approved = await biometricAuth.authenticateForTransaction(
-                                reason: String(localized: "Confirm sending \(amountString) XMR")
+                            let approved = await approvalGate.approve(
+                                reason: String(localized: "Confirm sending \(amountString) XMR"),
+                                walletManager: walletManager
                             )
-                            guard approved else {
+                            // A link that came in during the prompt moved
+                            // the flow off this review: send nothing.
+                            guard approved, phase == .review else {
                                 sendInProgress = false
                                 return
                             }
@@ -557,8 +568,9 @@ struct SendFlowView: View {
                     sendInProgress = true
                     Task {
                         if requireAuthForSend, !walletManager.requiresHardwareSession {
-                            let approved = await biometricAuth.authenticateForTransaction(
-                                reason: String(localized: "Confirm sending \(amountString) XMR")
+                            let approved = await approvalGate.approve(
+                                reason: String(localized: "Confirm sending \(amountString) XMR"),
+                                walletManager: walletManager
                             )
                             guard approved else {
                                 sendInProgress = false
@@ -590,10 +602,11 @@ struct SendFlowView: View {
             if requireAuthForSend, !walletManager.requiresHardwareSession {
                 // The link amount, its claim fee reserve and the network fee.
                 let total = XMRFormatter.format(draft.fundingAmount + draft.networkFee)
-                let approved = await biometricAuth.authenticateForTransaction(
-                    reason: String(localized: "Confirm sending \(total) XMR")
+                let approved = await approvalGate.approve(
+                    reason: String(localized: "Confirm sending \(total) XMR"),
+                    walletManager: walletManager
                 )
-                guard approved else {
+                guard approved, phase == .review else {
                     sendInProgress = false
                     return
                 }

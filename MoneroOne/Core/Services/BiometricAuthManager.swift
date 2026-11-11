@@ -65,28 +65,71 @@ class BiometricAuthManager: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: biometricEnabledKey)
     }
 
-    /// Re-authenticate immediately before moving funds.
-    ///
-    /// Uses `.deviceOwnerAuthentication` rather than the biometrics-only policy
-    /// so the gate still holds on devices with no enrolled biometrics — it falls
-    /// back to the device passcode instead of silently passing. Without this,
-    /// anyone holding an already-unlocked phone could empty the wallet during
-    /// the auto-lock window (5 minutes by default) with no prompt at all.
-    func authenticateForTransaction(reason: String = String(localized: "Confirm this transaction")) async -> Bool {
+    // MARK: - Approval: Face ID, else the app PIN
+
+    /// What the Face ID step of an approval gave.
+    enum BiometricApproval: Equatable {
+        case approved
+        case cancelled
+        /// Ask for the app PIN: Face ID is not set up, locked out or failed,
+        /// a face or finger was added since the unlock, or the user tapped
+        /// Use PIN.
+        case usePIN
+    }
+
+    /// The biometric enrollment of this device, as an opaque value that
+    /// changes when a face or finger is added or removed. Nil when Face ID
+    /// and Touch ID are not set up.
+    nonisolated static func currentBiometryState() -> Data? {
         let context = LAContext()
         var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else { return nil }
+        return biometryState(of: context)
+    }
 
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            // Device has neither biometrics nor a passcode configured, so there
-            // is no stronger check available. Don't lock the owner out of their
-            // own funds over it.
-            return true
+    nonisolated private static func biometryState(of context: LAContext) -> Data? {
+        if #available(iOS 18.0, *) {
+            return context.domainState.biometry.stateHash
         }
+        return context.evaluatedPolicyDomainState
+    }
 
+    /// Face ID (or Touch ID) before a send or a change that weakens the
+    /// lock. Never the device passcode: whoever saw it must not get past
+    /// this gate (anyone holding an unlocked phone could otherwise empty
+    /// the wallet in the auto-lock window). The fallback is the app PIN,
+    /// which the caller asks for on `.usePIN`.
+    ///
+    /// `enrolledAtUnlock` is the enrollment from when the user last
+    /// unlocked the app with the PIN or with Face ID unlock. A face added
+    /// since then (anyone with the device passcode can add one) gets the
+    /// PIN, not Face ID.
+    static func approveWithBiometrics(reason: String, enrolledAtUnlock: Data?) async -> BiometricApproval {
+        let context = LAContext()
+        context.localizedFallbackTitle = String(localized: "Use PIN")
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            return .usePIN
+        }
+        guard let enrolledAtUnlock, biometryState(of: context) == enrolledAtUnlock else {
+            return .usePIN
+        }
         do {
-            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            let ok = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            return ok ? .approved : .usePIN
         } catch {
-            return false
+            return approval(after: error)
+        }
+    }
+
+    /// Cancel stops the approval. Every other Face ID error (Use PIN, no
+    /// match, locked out, not set up) asks for the app PIN.
+    nonisolated static func approval(after error: Error) -> BiometricApproval {
+        switch (error as? LAError)?.code {
+        case .userCancel, .systemCancel, .appCancel:
+            return .cancelled
+        default:
+            return .usePIN
         }
     }
 
@@ -109,5 +152,93 @@ class BiometricAuthManager: ObservableObject {
 
     var canUseBiometrics: Bool {
         biometricType != .none
+    }
+}
+
+/// Approval before a send, and before Confirm Sends turns off or Auto-Lock
+/// gets longer: Face ID, else the app PIN in `PINApprovalSheet`. Never the
+/// device passcode.
+@MainActor
+final class PINApprovalGate: ObservableObject {
+    /// The PIN sheet on screen: the line it shows and the PIN length.
+    struct Request: Identifiable, Equatable {
+        let id = UUID()
+        let reason: String
+        let pinLength: Int
+    }
+
+    @Published private(set) var request: Request?
+    @Published var pin = ""
+    @Published private(set) var errorMessage: String?
+
+    /// Tests replace the Face ID step.
+    var biometricStep: (String, Data?) async -> BiometricAuthManager.BiometricApproval = { reason, enrolled in
+        await BiometricAuthManager.approveWithBiometrics(reason: reason, enrolledAtUnlock: enrolled)
+    }
+
+    private var inFlight = false
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private weak var walletManager: WalletManager?
+
+    /// True when the user approved with Face ID or the app PIN. False on
+    /// Cancel, and while another approval runs.
+    func approve(reason: String, walletManager: WalletManager) async -> Bool {
+        guard !inFlight else { return false }
+        inFlight = true
+        defer { inFlight = false }
+
+        switch await biometricStep(reason, walletManager.biometryStateAtUnlock) {
+        case .approved: return true
+        case .cancelled: return false
+        case .usePIN: break
+        }
+
+        self.walletManager = walletManager
+        let length = Self.pinLength()
+        return await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            pin = ""
+            errorMessage = nil
+            request = Request(reason: reason, pinLength: length)
+        }
+    }
+
+    /// Checks the PIN typed in the sheet. A wrong PIN counts toward the
+    /// lockout, as on the unlock screen.
+    func submit() {
+        guard request != nil, let walletManager else { return }
+        do {
+            if try walletManager.verifyPin(pin) {
+                walletManager.noteBiometryProven()
+                finish(true)
+            } else {
+                pin = ""
+                errorMessage = String(localized: "Invalid PIN")
+            }
+        } catch {
+            pin = ""
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func cancel() {
+        finish(false)
+    }
+
+    private func finish(_ approved: Bool) {
+        pin = ""
+        errorMessage = nil
+        request = nil
+        walletManager = nil
+        continuation?.resume(returning: approved)
+        continuation = nil
+    }
+
+    /// The stored PIN length, as the unlock screen reads it.
+    private static func pinLength() -> Int {
+        if UserDefaults.standard.object(forKey: "preferredPINLength") != nil {
+            return UserDefaults.standard.integer(forKey: "preferredPINLength")
+        }
+        return KeychainStorage().getPinLength() ?? 6
     }
 }

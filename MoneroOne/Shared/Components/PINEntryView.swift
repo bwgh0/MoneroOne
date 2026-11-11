@@ -173,6 +173,90 @@ struct PINEntryFieldView<Field: Hashable>: View {
     }
 }
 
+/// The app PIN in place of Face ID, before a send or a security change.
+/// The layout of the Face ID PIN sheet in Security.
+struct PINApprovalSheet: View {
+    @ObservedObject var gate: PINApprovalGate
+    let request: PINApprovalGate.Request
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Spacer()
+
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 48))
+                    .foregroundColor(.brand)
+                    .accessibilityHidden(true)
+
+                Text(request.reason)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+
+                PINEntryView(
+                    pin: $gate.pin,
+                    length: request.pinLength,
+                    label: "Enter your PIN",
+                    autoFocus: true,
+                    accessibilityID: "approvalPIN",
+                    onComplete: { gate.submit() }
+                )
+
+                if let error = gate.errorMessage {
+                    Text(error)
+                        .foregroundColor(.red)
+                        .font(.caption)
+                }
+
+                Button {
+                    gate.submit()
+                } label: {
+                    Text("Continue")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(gate.pin.count == request.pinLength ? Color.brand : Color.gray)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                }
+                .glassButtonStyle()
+                .disabled(gate.pin.count < request.pinLength)
+                .padding(.horizontal)
+
+                Spacer()
+            }
+            .padding()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { gate.cancel() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+extension View {
+    /// Shows the PIN sheet when `gate` asks for the app PIN.
+    func pinApprovalSheet(_ gate: PINApprovalGate) -> some View {
+        modifier(PINApprovalSheetModifier(gate: gate))
+    }
+}
+
+private struct PINApprovalSheetModifier: ViewModifier {
+    @ObservedObject var gate: PINApprovalGate
+
+    func body(content: Content) -> some View {
+        content.sheet(
+            item: Binding(
+                get: { gate.request },
+                // A swipe down is Cancel.
+                set: { if $0 == nil { gate.cancel() } }
+            )
+        ) { request in
+            PINApprovalSheet(gate: gate, request: request)
+        }
+    }
+}
+
 #Preview {
     struct PreviewWrapper: View {
         @State private var pin = ""

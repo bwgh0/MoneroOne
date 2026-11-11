@@ -12,6 +12,9 @@ struct SecurityView: View {
     @State private var showPINPrompt = false
     @State private var pinForBiometrics = ""
     @State private var pinError: String?
+    /// Face ID, else the app PIN, before Confirm Sends turns off or
+    /// Auto-Lock gets longer.
+    @StateObject private var approvalGate = PINApprovalGate()
 
     var body: some View {
         List {
@@ -45,7 +48,7 @@ struct SecurityView: View {
             }
 
             Section {
-                Toggle(isOn: $requireAuthForSend) {
+                Toggle(isOn: confirmSendsBinding) {
                     HStack(spacing: 12) {
                         Image(systemName: "paperplane.fill")
                             .foregroundColor(.brand)
@@ -57,7 +60,7 @@ struct SecurityView: View {
             }
 
             Section("Auto-Lock") {
-                Picker("Lock After", selection: $autoLockMinutes) {
+                Picker("Lock After", selection: autoLockBinding) {
                     Text("Immediately").tag(0)
                     Text("1 minute").tag(1)
                     Text("5 minutes").tag(5)
@@ -68,6 +71,7 @@ struct SecurityView: View {
         }
         .navigationTitle("Security")
         .navigationBarTitleDisplayMode(.inline)
+        .pinApprovalSheet(approvalGate)
         .onAppear {
             checkBiometrics()
             useBiometrics = walletManager.hasBiometricPinStored
@@ -94,6 +98,45 @@ struct SecurityView: View {
             )
             .presentationDetents([.medium])
         }
+    }
+
+    /// Turning Confirm Sends on needs nothing. Turning it off needs Face
+    /// ID or the app PIN: else anyone holding the unlocked phone turns it
+    /// off and sends.
+    private var confirmSendsBinding: Binding<Bool> {
+        Binding(
+            get: { requireAuthForSend },
+            set: { isOn in
+                guard !isOn else {
+                    requireAuthForSend = true
+                    return
+                }
+                Task {
+                    if await approvalGate.approve(reason: String(localized: "Confirm Sends"), walletManager: walletManager) {
+                        requireAuthForSend = false
+                    }
+                }
+            }
+        )
+    }
+
+    /// A shorter Auto-Lock needs nothing. A longer one, or Never, needs
+    /// Face ID or the app PIN.
+    private var autoLockBinding: Binding<Int> {
+        Binding(
+            get: { autoLockMinutes },
+            set: { minutes in
+                guard AutoLockSetting.isLonger(minutes, than: autoLockMinutes) else {
+                    autoLockMinutes = minutes
+                    return
+                }
+                Task {
+                    if await approvalGate.approve(reason: String(localized: "Auto-Lock"), walletManager: walletManager) {
+                        autoLockMinutes = minutes
+                    }
+                }
+            }
+        )
     }
 
     private var biometricIcon: String {
@@ -138,6 +181,22 @@ struct SecurityView: View {
             pinError = String(localized: "Invalid PIN")
             pinForBiometrics = ""
         }
+    }
+}
+
+/// The Auto-Lock choices, stored in minutes: 0 Immediately, 1, 5, 15,
+/// and -1 Never.
+enum AutoLockSetting {
+    static let never = -1
+
+    /// True when `minutes` locks later than `current`. Never is the
+    /// longest.
+    static func isLonger(_ minutes: Int, than current: Int) -> Bool {
+        rank(minutes) > rank(current)
+    }
+
+    private static func rank(_ minutes: Int) -> Int {
+        minutes < 0 ? Int.max : minutes
     }
 }
 

@@ -2336,6 +2336,19 @@ class WalletManager: ObservableObject {
 
     func unlock(pin: String) async throws {
         try await unlock(pin: pin, retryOnMissingKeys: true)
+        noteBiometryProven()
+    }
+
+    /// The Face ID enrollment at the last proof of the PIN in this session
+    /// (unlock with the PIN, Face ID unlock, or the PIN at a send). Send
+    /// approval takes Face ID only while the enrollment is the same: a face
+    /// added since needs the PIN. Nil while locked.
+    private(set) var biometryStateAtUnlock: Data?
+
+    /// The user just proved the app PIN, or unlocked with the Face ID item
+    /// (which a new face voids): take the enrollment of this moment.
+    func noteBiometryProven() {
+        biometryStateAtUnlock = BiometricAuthManager.currentBiometryState()
     }
 
     private func unlock(pin: String, retryOnMissingKeys: Bool) async throws {
@@ -2873,6 +2886,7 @@ class WalletManager: ObservableObject {
 
         currentSeed = nil
         currentPin = nil
+        biometryStateAtUnlock = nil
         isUnlocked = false
         balance = 0
         unlockedBalance = 0

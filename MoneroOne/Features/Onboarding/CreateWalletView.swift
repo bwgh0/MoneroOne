@@ -93,8 +93,14 @@ struct CreateWalletView: View {
         .phoneColumn()
         .navigationTitle("Create Wallet")
         .navigationBarTitleDisplayMode(.inline)
+        // New words were never written down: "I have written down my seed
+        // phrase" turns off for them (Try Again makes new words).
+        .onChange(of: mnemonic) { _, _ in
+            confirmed = false
+        }
         .alert("Error Creating Wallet", isPresented: $showErrorAlert) {
             Button("Try Again") {
+                confirmed = false
                 step = .seedType
             }
         } message: {

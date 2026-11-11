@@ -12,11 +12,13 @@ final class AuditFixesIF2Tests: XCTestCase {
 
     override func setUp() async throws {
         UserDefaults.standard.set(false, forKey: "isTestnet")
+        keychain.deleteSeed()
         WalletManager().deleteAllWallets()
         keychain.resetFailedAttempts()
     }
 
     override func tearDown() async throws {
+        keychain.deleteSeed()
         WalletManager().deleteAllWallets()
         keychain.resetFailedAttempts()
         UserDefaults.standard.removeObject(forKey: "isTestnet")
@@ -165,6 +167,143 @@ final class AuditFixesIF2Tests: XCTestCase {
         manager.noteBiometryProven()
         manager.lock()
         XCTAssertNil(manager.biometryStateAtUnlock)
+    }
+
+    // MARK: - I3 Clock-proof lock
+
+    func testLockClockRunsForwardAndNamesTheBoot() {
+        let a = LockClock.now()
+        let b = LockClock.now()
+        XCTAssertGreaterThan(a, 0)
+        XCTAssertGreaterThanOrEqual(b, a)
+        XCTAssertFalse(LockClock.bootID().isEmpty)
+        XCTAssertNotEqual(LockClock.bootID(), "unknown")
+        XCTAssertEqual(LockClock.bootID(), LockClock.bootID(), "One boot, one name")
+    }
+
+    func testAutoLockDelays() {
+        XCTAssertEqual(AutoLockPolicy.delay(autoLockMinutes: 0, addWalletOpen: false), 0)
+        XCTAssertEqual(AutoLockPolicy.delay(autoLockMinutes: 5, addWalletOpen: false), 300)
+        XCTAssertNil(AutoLockPolicy.delay(autoLockMinutes: AutoLockSetting.never, addWalletOpen: false))
+        XCTAssertNil(AutoLockPolicy.delay(autoLockMinutes: AutoLockSetting.never, addWalletOpen: true))
+        // Add Wallet open: the lock waits, for at most 15 minutes.
+        XCTAssertEqual(AutoLockPolicy.addWalletLimit, 15 * 60)
+        XCTAssertEqual(AutoLockPolicy.delay(autoLockMinutes: 0, addWalletOpen: true), 900)
+        XCTAssertEqual(AutoLockPolicy.delay(autoLockMinutes: 5, addWalletOpen: true), 900)
+        XCTAssertEqual(AutoLockPolicy.delay(autoLockMinutes: 15, addWalletOpen: true), 900)
+    }
+
+    func testAutoLockCountsOnTheLockClock() {
+        let bg: TimeInterval = 10_000
+        XCTAssertFalse(AutoLockPolicy.shouldLock(background: bg, now: bg + 299, autoLockMinutes: 5, addWalletOpen: false))
+        XCTAssertTrue(AutoLockPolicy.shouldLock(background: bg, now: bg + 300, autoLockMinutes: 5, addWalletOpen: false))
+        XCTAssertTrue(AutoLockPolicy.shouldLock(background: bg, now: bg + 1, autoLockMinutes: 0, addWalletOpen: false))
+        // A gap below 0 (a clock that went back) locks.
+        XCTAssertTrue(AutoLockPolicy.shouldLock(background: bg, now: bg - 3600, autoLockMinutes: 15, addWalletOpen: false))
+        XCTAssertFalse(AutoLockPolicy.shouldLock(background: bg, now: bg + 86_400, autoLockMinutes: AutoLockSetting.never, addWalletOpen: false))
+        // The Add Wallet sheet holds the lock for 15 minutes, then it locks.
+        XCTAssertFalse(AutoLockPolicy.shouldLock(background: bg, now: bg + 899, autoLockMinutes: 0, addWalletOpen: true))
+        XCTAssertTrue(AutoLockPolicy.shouldLock(background: bg, now: bg + 900, autoLockMinutes: 0, addWalletOpen: true))
+        XCTAssertTrue(AutoLockPolicy.shouldLock(background: bg, now: bg + 86_400, autoLockMinutes: 1, addWalletOpen: true))
+    }
+
+    func testTheAppLockNoLongerReadsTheWallClock() throws {
+        let app = try String(contentsOf: Self.appSource("MoneroOneApp.swift"), encoding: .utf8)
+        XCTAssertFalse(app.contains("backgroundTime = Date()"))
+        XCTAssertFalse(app.contains("Date().timeIntervalSince(bgTime)"))
+        XCTAssertTrue(app.contains("backgroundTime = LockClock.now()"))
+    }
+
+    func testPINLockoutStoredForm() {
+        let lockout = PINLockout(bootID: "A-B", start: 1234.5, duration: 120)
+        XCTAssertEqual(PINLockout(stored: lockout.stored), lockout)
+        XCTAssertNil(PINLockout(stored: "1793410426.3"), "The 1.1.0 wall-clock form is not this form")
+        XCTAssertNil(PINLockout(stored: "v2;A;x;120"))
+        XCTAssertNil(PINLockout(stored: "v2;A;1;-5"))
+        XCTAssertNil(PINLockout(stored: ""))
+    }
+
+    func testPINLockoutRemaining() {
+        let lockout = PINLockout(bootID: "boot1", start: 1000, duration: 120)
+        XCTAssertEqual(lockout.remaining(now: 1000, bootID: "boot1"), 120)
+        XCTAssertEqual(lockout.remaining(now: 1100, bootID: "boot1"), 20)
+        XCTAssertEqual(lockout.remaining(now: 5000, bootID: "boot1"), 0)
+        XCTAssertNil(lockout.remaining(now: 1100, bootID: "boot2"), "Another boot: start again")
+        XCTAssertNil(lockout.remaining(now: 10, bootID: "boot1"), "A clock below the start: start again")
+    }
+
+    private func failFivePINs() throws {
+        try keychain.saveSeed("test seed phrase", pin: pin)
+        for _ in 0..<5 {
+            _ = try? keychain.getSeed(pin: "000000")
+        }
+    }
+
+    func testFiveWrongPINsStartALockoutOnTheLockClock() throws {
+        try failFivePINs()
+        XCTAssertTrue(keychain.isLockedOut)
+        let stored = try XCTUnwrap(keychain.lockoutForTesting)
+        XCTAssertEqual(stored.bootID, LockClock.bootID())
+        XCTAssertEqual(stored.duration, 60)
+        XCTAssertEqual(stored.start, LockClock.now(), accuracy: 30)
+        XCTAssertThrowsError(try keychain.getSeed(pin: pin)) { error in
+            guard case KeychainError.lockedOut = error else { return XCTFail("\(error)") }
+        }
+    }
+
+    func testTheWaitEndsOnlyWhenTheLockClockSaysSo() throws {
+        let now = LockClock.now()
+        keychain.lockoutForTesting = PINLockout(bootID: LockClock.bootID(), start: now - 30, duration: 60)
+        XCTAssertTrue(keychain.isLockedOut)
+        XCTAssertEqual(Double(keychain.lockoutRemainingSeconds), 30, accuracy: 3)
+
+        keychain.lockoutForTesting = PINLockout(bootID: LockClock.bootID(), start: now - 61, duration: 60)
+        XCTAssertFalse(keychain.isLockedOut)
+        XCTAssertNil(keychain.lockoutForTesting, "A wait that ended in this boot is gone: a reboot cannot start it again")
+    }
+
+    func testARebootStartsTheWaitAgainInFull() throws {
+        keychain.lockoutForTesting = PINLockout(bootID: "an-earlier-boot", start: 5, duration: 480)
+        XCTAssertTrue(keychain.isLockedOut)
+        XCTAssertEqual(Double(keychain.lockoutRemainingSeconds), 480, accuracy: 3)
+        let moved = try XCTUnwrap(keychain.lockoutForTesting)
+        XCTAssertEqual(moved.bootID, LockClock.bootID(), "The wait now counts in this boot")
+        XCTAssertEqual(moved.duration, 480)
+    }
+
+    func testA110LockoutKeepsWhatWasLeft() throws {
+        keychain.setLegacyLockoutUntilForTesting(Date().timeIntervalSince1970 + 90)
+        XCTAssertTrue(keychain.isLockedOut)
+        XCTAssertEqual(Double(keychain.lockoutRemainingSeconds), 90, accuracy: 3)
+        let moved = try XCTUnwrap(keychain.lockoutForTesting, "Moved to the lock clock")
+        XCTAssertEqual(moved.bootID, LockClock.bootID())
+        // Read again: from the lock clock now, not from the wall clock.
+        XCTAssertEqual(Double(keychain.lockoutRemainingSeconds), 90, accuracy: 3)
+    }
+
+    func testA110LockoutIsCappedAtAnHour() throws {
+        keychain.setLegacyLockoutUntilForTesting(Date().timeIntervalSince1970 + 30 * 86_400)
+        XCTAssertLessThanOrEqual(keychain.lockoutRemainingSeconds, 3600)
+        XCTAssertTrue(keychain.isLockedOut)
+    }
+
+    func testUpgradeWithNoLockoutIsNotLockedOut() throws {
+        // A 1.1.0 user with no lockout (or one that ended) upgrades.
+        keychain.setLegacyLockoutUntilForTesting(Date().timeIntervalSince1970 - 10)
+        XCTAssertFalse(keychain.isLockedOut)
+        XCTAssertNil(keychain.lockoutForTesting)
+        keychain.resetFailedAttempts()
+        XCTAssertFalse(keychain.isLockedOut)
+        try keychain.saveSeed("test seed phrase", pin: pin)
+        XCTAssertEqual(try keychain.getSeed(pin: pin), "test seed phrase")
+    }
+
+    func testTheRightPINAfterTheWaitClearsIt() throws {
+        try failFivePINs()
+        keychain.lockoutForTesting = PINLockout(bootID: LockClock.bootID(), start: LockClock.now() - 61, duration: 60)
+        XCTAssertEqual(try keychain.getSeed(pin: pin), "test seed phrase")
+        XCTAssertNil(keychain.lockoutForTesting)
+        XCTAssertFalse(keychain.isLockedOut)
     }
 
     // MARK: - Helpers

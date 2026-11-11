@@ -112,6 +112,7 @@
 		AD0F7D6C1B7BB344FE46EEEA /* PriceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB0D885C26F0A318A8B6EA6 /* PriceService.swift */; };
 		2DF02AC4B9C24E1FB4AF7222 /* PriceHistoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF5F81340EF449388897BC2B /* PriceHistoryService.swift */; };
 		AED7CF4AF876D3B29142BC6C /* BiometricAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4848074569E3E47EE8FE7F31 /* BiometricAuthManager.swift */; };
+		B22F3C4D5E6F708192A3B4C1 /* LockClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22F3C4D5E6F708192A3B4C2 /* LockClock.swift */; };
 		AF18D865D24B46B2E5F6C410 /* QuickActionsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23FC248118281F12977CA025 /* QuickActionsCard.swift */; };
 		AF3420AD18242AB7B017171D /* MoneroOneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2DA1C3CAB861DC98E98BED4 /* MoneroOneApp.swift */; };
 		AF8CD53F523DABC80F06F168 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D5B417D8D6615D3C56F22085 /* Assets.xcassets */; };
@@ -347,6 +348,7 @@
 		41BC6A6608335755705B5E8A /* WidgetSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSettingsView.swift; sourceTree = "<group>"; };
 		453AD935BC81C7E29EC967D6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		4848074569E3E47EE8FE7F31 /* BiometricAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricAuthManager.swift; sourceTree = "<group>"; };
+		B22F3C4D5E6F708192A3B4C2 /* LockClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockClock.swift; sourceTree = "<group>"; };
 		4A66C894ECCBB9545048AD27 /* MoneroOne.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MoneroOne.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C28FF15F222C2E02553D871 /* TransactionsPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionsPanelView.swift; sourceTree = "<group>"; };
 		4C85070F2B5AF97C618DAD09 /* Array+BinarySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Array+BinarySearch.swift"; sourceTree = "<group>"; };
@@ -790,6 +792,7 @@
 				TCL37IUYOMDWC3RVR9YBDRJA /* TrustedLocationsManager.swift */,
 				BDB1E04CE3B83B39E5C3DF4B /* TrustedLocationSyncManager.swift */,
 				4848074569E3E47EE8FE7F31 /* BiometricAuthManager.swift */,
+				B22F3C4D5E6F708192A3B4C2 /* LockClock.swift */,
 				8EE7C972F4CD3C984FC4FFE9 /* NetworkMonitor.swift */,
 				D77F0BB8CE9A785C4AC06B27 /* NodeManager.swift */,
 				0A1A50000000000000000F01 /* OpenAlias.swift */,
@@ -1290,6 +1293,7 @@ BCEDC5F2AEF6B50AFDDF334D /* AddPriceAlertView.swift in Sources */,
 				F336976B66186C3C48D2922A /* BalanceCard.swift in Sources */,
 				4D07100000000000000000C2 /* MoneyArrival.swift in Sources */,
 				AED7CF4AF876D3B29142BC6C /* BiometricAuthManager.swift in Sources */,
+				B22F3C4D5E6F708192A3B4C1 /* LockClock.swift in Sources */,
 				3B8992253B39E12706EEC3BC /* CommandCenterView.swift in Sources */,
 				C0E85580EF176D61DF97BA87 /* ContentView.swift in Sources */,
 				B7E8275313B16877F1E2B0CB /* CreateWalletView.swift in Sources */,

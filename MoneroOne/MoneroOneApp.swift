@@ -14,7 +14,9 @@ struct MoneroOneApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("autoLockMinutes") private var autoLockMinutes = 5
     @AppStorage("appearanceMode") private var appearanceMode = 0
-    @State private var backgroundTime: Date?
+    /// `LockClock` time when the app went to the background: the date
+    /// and time setting cannot move it.
+    @State private var backgroundTime: TimeInterval?
     private let isBalanceHistoryFixture: Bool
 
     static let priceCheckTaskId = "one.monero.MoneroOne.priceCheck"
@@ -170,7 +172,8 @@ struct MoneroOneApp: App {
         // Add-wallet sheet is a long-running user flow (typing a seed, pasting
         // an address + view key from a password manager). Locking mid-flow
         // unmounts MainTabView and destroys the sheet + any partially-entered
-        // input. Suppress auto-lock while the sheet is up.
+        // input. Auto-lock waits while the sheet is up, for at most
+        // `AutoLockPolicy.addWalletLimit`.
         let suppressLock = walletManager.addWalletSheetPresented
         switch newPhase {
         case .inactive:
@@ -184,9 +187,10 @@ struct MoneroOneApp: App {
             if walletManager.isUnlocked && autoLockMinutes == 0 && !suppressLock {
                 // Lock immediately (backup in case inactive didn't trigger)
                 walletManager.lock()
-            } else if walletManager.isUnlocked && autoLockMinutes > 0 {
-                // Store time for delayed lock check
-                backgroundTime = Date()
+            } else if walletManager.isUnlocked && autoLockMinutes != AutoLockSetting.never {
+                // Store time for delayed lock check (also Immediately with
+                // the Add Wallet sheet up: it locks after the sheet's limit)
+                backgroundTime = LockClock.now()
                 // Trusted Locations on, Always permission and sync allowed
                 // here: iOS keeps the app running, so the sync goes on at
                 // once (no pause) and the Live Activity shows the real
@@ -224,12 +228,9 @@ struct MoneroOneApp: App {
                 }
             }
             // Check if we should lock based on time in background
-            if walletManager.isUnlocked, let bgTime = backgroundTime, autoLockMinutes > 0 {
-                let elapsed = Date().timeIntervalSince(bgTime)
-                let lockAfterSeconds = Double(autoLockMinutes * 60)
-                if elapsed >= lockAfterSeconds && !suppressLock {
-                    walletManager.lock()
-                }
+            if walletManager.isUnlocked, let bgTime = backgroundTime,
+               AutoLockPolicy.shouldLock(background: bgTime, now: LockClock.now(), autoLockMinutes: autoLockMinutes, addWalletOpen: suppressLock) {
+                walletManager.lock()
             }
             backgroundTime = nil
 

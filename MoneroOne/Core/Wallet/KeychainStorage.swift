@@ -117,7 +117,11 @@ class KeychainStorage {
 
     private let rateLimitService = "one.monero.MoneroOne.rateLimit"
     private let failedAttemptsAccount = "failedAttempts"
+    /// 1.1.0 and older: the end of the wait on the wall clock, which the
+    /// user can set. Read once and moved to `lockoutAccount`.
     private let lockoutUntilAccount = "lockoutUntil"
+    /// The wait on `LockClock` (`PINLockout.stored`).
+    private let lockoutAccount = "lockoutClock"
     private let maxAttempts = 5
 
     private var failedAttempts: Int {
@@ -125,26 +129,50 @@ class KeychainStorage {
         set { setRateLimitValue(failedAttemptsAccount, value: "\(newValue)") }
     }
 
-    private var lockoutUntil: TimeInterval {
-        get { getRateLimitDouble(lockoutUntilAccount) }
-        set { setRateLimitValue(lockoutUntilAccount, value: "\(newValue)") }
+    /// The seconds left of the lockout, 0 when there is none. A wait from
+    /// another boot starts again in full; a wait in the old wall-clock form
+    /// keeps what was left of it (at most an hour).
+    private func lockoutRemaining() -> TimeInterval {
+        let now = LockClock.now()
+        let boot = LockClock.bootID()
+        if let stored = getRateLimitString(lockoutAccount), let lockout = PINLockout(stored: stored) {
+            if let left = lockout.remaining(now: now, bootID: boot) {
+                // Over in this boot: a later reboot must not start it again.
+                if left <= 0 { deleteRateLimitValue(lockoutAccount) }
+                return left
+            }
+            // Rebooted (or a clock below the start): the full wait again.
+            setRateLimitValue(lockoutAccount, value: PINLockout(bootID: boot, start: now, duration: lockout.duration).stored)
+            return lockout.duration
+        }
+        let legacyUntil = getRateLimitDouble(lockoutUntilAccount)
+        guard legacyUntil > 0 else { return 0 }
+        deleteRateLimitValue(lockoutUntilAccount)
+        let left = min(max(0, legacyUntil - Date().timeIntervalSince1970), Self.maxLockout)
+        guard left > 0 else { return 0 }
+        setRateLimitValue(lockoutAccount, value: PINLockout(bootID: boot, start: now, duration: left).stored)
+        return left
     }
+
+    /// The longest wait (the backoff cap).
+    private static let maxLockout: TimeInterval = 60 * 60
 
     /// Check if PIN entry is currently locked out
     var isLockedOut: Bool {
-        Date().timeIntervalSince1970 < lockoutUntil
+        lockoutRemaining() > 0
     }
 
     /// Remaining lockout time in seconds (0 if not locked)
     var lockoutRemainingSeconds: Int {
-        let remaining = lockoutUntil - Date().timeIntervalSince1970
-        return remaining > 0 ? Int(remaining) : 0
+        let remaining = lockoutRemaining()
+        return remaining > 0 ? Int(remaining.rounded(.up)) : 0
     }
 
     /// Reset failed attempts (call after successful PIN entry)
     func resetFailedAttempts() {
         failedAttempts = 0
-        lockoutUntil = 0
+        deleteRateLimitValue(lockoutAccount)
+        deleteRateLimitValue(lockoutUntilAccount)
     }
 
     /// Record a failed PIN attempt and apply lockout if needed
@@ -154,11 +182,26 @@ class KeychainStorage {
         if failedAttempts >= maxAttempts {
             // Exponential backoff: 1min, 2min, 4min, 8min, 16min...
             let lockoutMinutes = pow(2.0, Double(failedAttempts - maxAttempts))
-            let maxLockoutMinutes = 60.0 // Cap at 1 hour
-            let actualLockoutMinutes = min(lockoutMinutes, maxLockoutMinutes)
-            lockoutUntil = Date().timeIntervalSince1970 + (actualLockoutMinutes * 60)
+            let wait = min(lockoutMinutes * 60, Self.maxLockout)
+            setRateLimitValue(lockoutAccount, value: PINLockout(bootID: LockClock.bootID(), start: LockClock.now(), duration: wait).stored)
         }
     }
+
+    #if DEBUG
+    /// Tests: the stored wait, as is.
+    var lockoutForTesting: PINLockout? {
+        get { getRateLimitString(lockoutAccount).flatMap(PINLockout.init(stored:)) }
+        set {
+            if let newValue { setRateLimitValue(lockoutAccount, value: newValue.stored) } else { deleteRateLimitValue(lockoutAccount) }
+        }
+    }
+
+    /// Tests: a 1.1.0 lockout, the end of the wait on the wall clock.
+    func setLegacyLockoutUntilForTesting(_ until: TimeInterval) {
+        deleteRateLimitValue(lockoutAccount)
+        setRateLimitValue(lockoutUntilAccount, value: "\(until)")
+    }
+    #endif
 
     /// One-time migration of rate limiting from UserDefaults to Keychain
     func migrateRateLimitIfNeeded() {
@@ -168,7 +211,8 @@ class KeychainStorage {
         let oldAttempts = UserDefaults.standard.integer(forKey: "pinFailedAttempts")
         let oldLockout = UserDefaults.standard.double(forKey: "pinLockoutUntil")
         if oldAttempts > 0 { failedAttempts = oldAttempts }
-        if oldLockout > 0 { lockoutUntil = oldLockout }
+        // The wall-clock form: `lockoutRemaining` moves it to the lock clock.
+        if oldLockout > 0 { setRateLimitValue(lockoutUntilAccount, value: "\(oldLockout)") }
 
         UserDefaults.standard.removeObject(forKey: "pinFailedAttempts")
         UserDefaults.standard.removeObject(forKey: "pinLockoutUntil")
@@ -192,6 +236,15 @@ class KeychainStorage {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    private func deleteRateLimitValue(_ account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: rateLimitService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 
     private func getRateLimitString(_ account: String) -> String? {

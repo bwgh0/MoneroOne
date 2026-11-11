@@ -403,6 +403,32 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertNil(manager.hardwareSentAmount, "Sending must not show the amount of an earlier run")
     }
 
+    // MARK: - S1 Widget file with the widget off
+
+    func testWidgetOffWritesNoBalanceAndNoTransactions() {
+        let tx = WidgetTransaction(id: "t1", isIncoming: true, amount: 2, amountFormatted: "2.0000",
+                                   timestamp: Date(), isConfirmed: true)
+        var data = WidgetData(balance: 7, balanceFormatted: "7.0000", fiatBalance: "$1,400",
+                              syncStatus: .synced, lastUpdated: .distantPast, recentTransactions: [tx],
+                              isEnabled: true, currentPrice: 200, priceCurrency: "usd")
+
+        WalletManager.setWidgetWallet(&data, enabled: false, balance: 7, balanceFormatted: "7.0000",
+                                      syncStatus: .synced, transactions: [tx], isTestnet: false)
+        XCTAssertFalse(data.isEnabled)
+        XCTAssertEqual(data.balance, 0)
+        XCTAssertEqual(data.balanceFormatted, "0.0000")
+        XCTAssertNil(data.fiatBalance)
+        XCTAssertTrue(data.recentTransactions.isEmpty)
+        XCTAssertEqual(data.syncStatus, .offline)
+        XCTAssertEqual(data.currentPrice, 200, "The Price widget keeps its price")
+
+        WalletManager.setWidgetWallet(&data, enabled: true, balance: 7, balanceFormatted: "7.0000",
+                                      syncStatus: .synced, transactions: [tx], isTestnet: false)
+        XCTAssertTrue(data.isEnabled)
+        XCTAssertEqual(data.balance, 7)
+        XCTAssertEqual(data.recentTransactions.map(\.id), ["t1"])
+    }
+
     // MARK: - Helpers
 
     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async throws {

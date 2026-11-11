@@ -3203,7 +3203,7 @@ class WalletManager: ObservableObject {
         let isEnabled = enabled ?? UserDefaults.standard.bool(forKey: "widgetEnabled")
         let snapBalance = balance
         let snapSyncState = syncState
-        let snapTransactions = Array(transactions.prefix(5))
+        let snapTransactions = isEnabled ? Array(transactions.prefix(5)) : []
         let snapIsTestnet = isTestnet
 
         DispatchQueue.global(qos: .utility).async {
@@ -3235,18 +3235,45 @@ class WalletManager: ObservableObject {
             }
 
             WidgetDataManager.shared.update { widgetData in
-                widgetData.balance = snapBalance
-                widgetData.balanceFormatted = balanceFormatted
-                widgetData.syncStatus = widgetSyncStatus
-                widgetData.lastUpdated = Date()
-                widgetData.recentTransactions = recentTransactions
-                widgetData.isTestnet = snapIsTestnet
-                widgetData.isEnabled = isEnabled
+                Self.setWidgetWallet(
+                    &widgetData,
+                    enabled: isEnabled,
+                    balance: snapBalance,
+                    balanceFormatted: balanceFormatted,
+                    syncStatus: widgetSyncStatus,
+                    transactions: recentTransactions,
+                    isTestnet: snapIsTestnet
+                )
             }
             if let completion {
                 DispatchQueue.main.async(execute: completion)
             }
         }
+    }
+
+    /// Writes the wallet fields of the widget file. With the widget's
+    /// balance and transactions off, the App Group file keeps none of them:
+    /// the placeholder values go in. The price fields stay (the Price widget
+    /// works without this setting).
+    nonisolated static func setWidgetWallet(
+        _ widgetData: inout WidgetData,
+        enabled: Bool,
+        balance: Decimal,
+        balanceFormatted: String,
+        syncStatus: WidgetData.SyncStatus,
+        transactions: [WidgetTransaction],
+        isTestnet: Bool,
+        now: Date = Date()
+    ) {
+        let placeholder = WidgetDataManager.placeholder
+        widgetData.balance = enabled ? balance : placeholder.balance
+        widgetData.balanceFormatted = enabled ? balanceFormatted : placeholder.balanceFormatted
+        widgetData.fiatBalance = enabled ? widgetData.fiatBalance : nil
+        widgetData.syncStatus = enabled ? syncStatus : placeholder.syncStatus
+        widgetData.recentTransactions = enabled ? transactions : []
+        widgetData.lastUpdated = now
+        widgetData.isTestnet = isTestnet
+        widgetData.isEnabled = enabled
     }
 
     /// Save widget data if widget is enabled - called during sync cycles

@@ -139,6 +139,9 @@ final class GethashesDeviceDiagTests: XCTestCase {
             ("https://node.monero.one:443", false, false, true),
             ("https://node.monero.one:443", true, false, false),
             ("https://node.monero.one:443", true, true, true),
+            // Each box by name: US serves a YR2 chain, EU a YE2 chain.
+            ("https://us.node.monero.one:443", true, true, true),
+            ("https://eu.node.monero.one:443", true, true, true),
             ("https://nodes.hashvault.pro:18081", false, false, true),
             ("https://nodes.hashvault.pro:18081", true, true, false),
             ("https://node.sethforprivacy.com:18089", false, false, true),

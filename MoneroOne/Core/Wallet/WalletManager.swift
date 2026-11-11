@@ -4531,11 +4531,28 @@ class WalletManager: ObservableObject {
             }
         }
 
-        for (walletId, seed, displaySeed) in seeds {
-            try keychain.saveSeed(seed, pin: newPin, walletId: walletId, displaySeed: displaySeed)
+        // Each wallet's items as stored now. A failed write puts back every
+        // wallet changed so far, so the change ends with every wallet on the
+        // new PIN or every wallet on the old one. Each save checks its own
+        // copy under the new PIN before it removes anything.
+        let snapshots = try (seeds.map(\.0) + viewOnlyKeys.map(\.0)).map {
+            try keychain.snapshotWalletItems(walletId: $0)
         }
-        for (walletId, address, viewKey) in viewOnlyKeys {
-            try keychain.saveViewOnly(address: address, viewKey: viewKey, pin: newPin, walletId: walletId)
+        var changed = 0
+        do {
+            for (walletId, seed, displaySeed) in seeds {
+                changed += 1
+                try keychain.saveSeed(seed, pin: newPin, walletId: walletId, displaySeed: displaySeed)
+            }
+            for (walletId, address, viewKey) in viewOnlyKeys {
+                changed += 1
+                try keychain.saveViewOnly(address: address, viewKey: viewKey, pin: newPin, walletId: walletId)
+            }
+        } catch {
+            for snapshot in snapshots.prefix(changed) {
+                keychain.restoreWalletItems(snapshot)
+            }
+            throw error
         }
 
         currentPin = newPin

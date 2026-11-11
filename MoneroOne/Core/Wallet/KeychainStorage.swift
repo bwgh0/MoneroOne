@@ -498,31 +498,30 @@ class KeychainStorage {
     /// wrote down. `seed` is then the wallet's own seed (the words with the
     /// passphrase applied), which opens the wallet and names its cache. Both
     /// go under the same PIN and salt; the passphrase is never stored.
+    ///
+    /// The new items go over the old ones in place, never after a delete. A
+    /// failed write puts every item back as it was and throws, and the new
+    /// copy must decrypt to the same words before anything is removed.
     func saveSeed(_ seed: String, pin: String, walletId: UUID, displaySeed: String? = nil) throws {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
         guard let salt = generateSalt() else { throw KeychainError.encryptionFailed }
         let pinHash = hashPin(pin, salt: salt)
+        let key = SymmetricKey(data: deriveKey(from: pin, salt: salt, keyLength: 32))
 
-        guard let encryptedSeed = encrypt(seed, with: pin, salt: salt) else {
+        guard let encryptedSeed = seal(seed, key: key) else {
             throw KeychainError.encryptionFailed
         }
-        var encryptedDisplaySeed: Data?
+        var items = ["seed": encryptedSeed, "pinhash": pinHash, "salt": salt]
         if let displaySeed {
-            guard let data = encrypt(displaySeed, with: pin, salt: salt) else {
+            guard let data = seal(displaySeed, key: key) else {
                 throw KeychainError.encryptionFailed
             }
-            encryptedDisplaySeed = data
+            items["displayseed"] = data
         }
 
-        // Delete existing
-        deleteSeed(walletId: walletId)
-
-        // Save encrypted seed
-        try saveKeychainItem(account: "\(prefix).seed", data: encryptedSeed)
-        try saveKeychainItem(account: "\(prefix).pinhash", data: pinHash)
-        try saveKeychainItem(account: "\(prefix).salt", data: salt)
-        if let encryptedDisplaySeed {
-            try saveKeychainItem(account: "\(prefix).displayseed", data: encryptedDisplaySeed)
+        try replaceWalletItems(prefix: prefix, with: items, removing: displaySeed == nil ? ["displayseed"] : []) {
+            self.open(self.getKeychainData(account: "\(prefix).seed"), key: key) == seed
+                && (displaySeed == nil || self.open(self.getKeychainData(account: "\(prefix).displayseed"), key: key) == displaySeed)
         }
 
         resetFailedAttempts()
@@ -598,26 +597,27 @@ class KeychainStorage {
     /// Save an address + private view key pair for a view-only wallet.
     /// Shares the PIN hash / salt slots with the seed path so the unlock
     /// flow is identical regardless of wallet source.
+    /// Writes in place and checks the copy, as `saveSeed` does.
     func saveViewOnly(address: String, viewKey: String, pin: String, walletId: UUID) throws {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
         guard let salt = generateSalt() else { throw KeychainError.encryptionFailed }
         let pinHash = hashPin(pin, salt: salt)
+        let key = SymmetricKey(data: deriveKey(from: pin, salt: salt, keyLength: 32))
 
         let payload = ViewOnlyKeys(address: address, viewKey: viewKey)
         guard
             let payloadData = try? JSONEncoder().encode(payload),
             let payloadString = String(data: payloadData, encoding: .utf8),
-            let encrypted = encrypt(payloadString, with: pin, salt: salt)
+            let encrypted = seal(payloadString, key: key)
         else {
             throw KeychainError.encryptionFailed
         }
 
-        deleteViewOnly(walletId: walletId)
-        deleteSeed(walletId: walletId) // ensure no stale seed shares these slots
-
-        try saveKeychainItem(account: "\(prefix).viewonly", data: encrypted)
-        try saveKeychainItem(account: "\(prefix).pinhash", data: pinHash)
-        try saveKeychainItem(account: "\(prefix).salt", data: salt)
+        // A stale seed must not share these slots: it goes after the check.
+        try replaceWalletItems(prefix: prefix, with: ["viewonly": encrypted, "pinhash": pinHash, "salt": salt],
+                               removing: ["seed", "displayseed"]) {
+            self.open(self.getKeychainData(account: "\(prefix).viewonly"), key: key) == payloadString
+        }
 
         resetFailedAttempts()
     }
@@ -935,6 +935,127 @@ class KeychainStorage {
         ]
     }
 
+    // MARK: - Wallet item writes
+
+    /// Every keychain item a wallet can hold, by account suffix.
+    private static let walletItemSuffixes = ["seed", "displayseed", "viewonly", "pinhash", "salt"]
+
+    /// A wallet's stored items, byte for byte, to put back with
+    /// `restoreWalletItems` when a change fails.
+    struct WalletItemsSnapshot {
+        fileprivate let prefix: String
+        fileprivate let items: [String: Data]
+    }
+
+    /// Throws when an item cannot be read (for example a locked keychain):
+    /// a snapshot that missed an item would delete it on restore.
+    func snapshotWalletItems(walletId: UUID) throws -> WalletItemsSnapshot {
+        try snapshotWalletItems(prefix: "one.monero.MoneroOne.wallet.\(walletId.uuidString)")
+    }
+
+    private func snapshotWalletItems(prefix: String) throws -> WalletItemsSnapshot {
+        var items: [String: Data] = [:]
+        for suffix in Self.walletItemSuffixes {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: "\(prefix).\(suffix)",
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne
+            ]
+            var result: AnyObject?
+            switch SecItemCopyMatching(query as CFDictionary, &result) {
+            case errSecSuccess:
+                guard let data = result as? Data else { throw KeychainError.saveFailed }
+                items[suffix] = data
+            case errSecItemNotFound:
+                continue
+            default:
+                throw KeychainError.saveFailed
+            }
+        }
+        return WalletItemsSnapshot(prefix: prefix, items: items)
+    }
+
+    /// Puts a wallet's items back as `snapshot` holds them, and removes the
+    /// items it did not hold. False when a write or a delete failed.
+    @discardableResult
+    func restoreWalletItems(_ snapshot: WalletItemsSnapshot) -> Bool {
+        var restored = true
+        for suffix in Self.walletItemSuffixes {
+            let account = "\(snapshot.prefix).\(suffix)"
+            do {
+                if let data = snapshot.items[suffix] {
+                    try upsertKeychainItem(account: account, data: data)
+                } else {
+                    try deleteKeychainItemChecked(account: account)
+                }
+            } catch {
+                restored = false
+            }
+        }
+        if !restored { NSLog("[Keychain] could not put back a wallet's items") }
+        return restored
+    }
+
+    /// Writes `items` over the wallet's items in place, reads each one back,
+    /// runs `verify`, and only then removes the `removing` items. Any
+    /// failure puts every item back as it was and throws.
+    private func replaceWalletItems(prefix: String, with items: [String: Data], removing: [String], verify: () -> Bool) throws {
+        let snapshot = try snapshotWalletItems(prefix: prefix)
+        do {
+            for (suffix, data) in items.sorted(by: { $0.key < $1.key }) {
+                let account = "\(prefix).\(suffix)"
+                try upsertKeychainItem(account: account, data: data)
+                guard getKeychainData(account: account) == data else { throw KeychainError.saveFailed }
+            }
+            guard verify() else { throw KeychainError.saveFailed }
+            for suffix in removing {
+                try deleteKeychainItemChecked(account: "\(prefix).\(suffix)")
+            }
+        } catch {
+            restoreWalletItems(snapshot)
+            throw error
+        }
+    }
+
+#if DEBUG
+    /// Tests only: a write to an account for which this returns true fails,
+    /// as a full disk would make it fail.
+    nonisolated(unsafe) static var failWriteForTesting: ((String) -> Bool)?
+#endif
+
+    /// Replaces the item's data in place, or adds the item when there is none.
+    private func upsertKeychainItem(account: String, data: Data) throws {
+#if DEBUG
+        if Self.failWriteForTesting?(account) == true { throw KeychainError.saveFailed }
+#endif
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        switch SecItemUpdate(query as CFDictionary, attributes as CFDictionary) {
+        case errSecSuccess:
+            return
+        case errSecItemNotFound:
+            try saveKeychainItem(account: account, data: data)
+        default:
+            throw KeychainError.saveFailed
+        }
+    }
+
+    private func deleteKeychainItemChecked(account: String) throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError.saveFailed }
+    }
+
     // MARK: - Keychain Helpers
 
     private func saveKeychainItem(account: String, data: Data) throws {
@@ -988,8 +1109,8 @@ class KeychainStorage {
         // path re-saves them wholesale, which writes a fresh salt + verifier.
         guard match == .masterKey, let salt else { return }
         let verifier = hashPin(pin, salt: salt)
-        deleteKeychainItem(account: pinHashAccount)
-        try? saveKeychainItem(account: pinHashAccount, data: verifier)
+        // In place: a failed write keeps the old hash, which still matches.
+        try? upsertKeychainItem(account: pinHashAccount, data: verifier)
     }
 
     /// Delete all keychain items (used by UI tests for clean state)
@@ -1195,22 +1316,22 @@ class KeychainStorage {
     }
 
     private func encrypt(_ string: String, with pin: String, salt: Data) -> Data? {
-        guard let plaintext = string.data(using: .utf8) else { return nil }
-
         // Derive encryption key using PBKDF2
-        let keyData = deriveKey(from: pin, salt: salt, keyLength: 32)
-        let key = SymmetricKey(data: keyData)
+        seal(string, key: SymmetricKey(data: deriveKey(from: pin, salt: salt, keyLength: 32)))
+    }
 
-        do {
-            // Encrypt using AES-GCM
-            let sealedBox = try AES.GCM.seal(plaintext, using: key)
+    /// AES-GCM: nonce + ciphertext + tag combined.
+    private func seal(_ string: String, key: SymmetricKey) -> Data? {
+        guard let plaintext = string.data(using: .utf8) else { return nil }
+        return try? AES.GCM.seal(plaintext, using: key).combined
+    }
 
-            // Return nonce + ciphertext + tag combined
-            guard let combined = sealedBox.combined else { return nil }
-            return combined
-        } catch {
-            return nil
-        }
+    /// The text `seal` sealed with `key`, or nil.
+    private func open(_ data: Data?, key: SymmetricKey) -> String? {
+        guard let data,
+              let sealedBox = try? AES.GCM.SealedBox(combined: data),
+              let plaintext = try? AES.GCM.open(sealedBox, using: key) else { return nil }
+        return String(data: plaintext, encoding: .utf8)
     }
 
     private func decrypt(_ data: Data, with pin: String, salt: Data) -> String? {

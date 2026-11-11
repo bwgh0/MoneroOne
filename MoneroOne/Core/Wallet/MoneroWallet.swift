@@ -717,9 +717,20 @@ class MoneroWallet: ObservableObject {
     /// Returns the txid of the broadcast transaction.
     func send(to address: String, amount: Decimal, priority: SendPriority = .default, memo: String? = nil,
               beforeBroadcast: BeforeBroadcast? = nil) async throws -> String {
-        let piconero = Int((amount * coinRate) as NSDecimalNumber)
+        let piconero = try Self.piconero(forSending: amount)
         writeDebugLog("send: starting send to \(address.prefix(16))..., piconero=\(piconero)")
         return try await send(to: address, amount: .value(piconero), priority: priority, memo: memo, beforeBroadcast: beforeBroadcast)
+    }
+
+    /// `amount` XMR in piconero, for a send of that amount. Throws for less
+    /// than 1 piconero: wallet2 reads an amount of 0 as a sweep of the whole
+    /// balance, and only Send All (`.all`) may ask for that.
+    nonisolated static func piconero(forSending amount: Decimal) throws -> Int {
+        let piconero = Int(truncating: (amount * 1_000_000_000_000) as NSDecimalNumber)
+        guard piconero > 0 else {
+            throw MoneroCoreError.transactionSendFailed(String(localized: "Invalid amount"))
+        }
+        return piconero
     }
 
     /// Refuses a burn address (`NullKeyAddress.isNullKey`: a zero, identity
@@ -760,11 +771,7 @@ class MoneroWallet: ObservableObject {
         let sendAmount: SendAmount
         if let amount {
             // wallet2 reads an amount of 0 as a sweep of the whole balance.
-            let piconero = Int((amount * coinRate) as NSDecimalNumber)
-            guard piconero > 0 else {
-                throw MoneroCoreError.transactionSendFailed(String(localized: "Invalid amount"))
-            }
-            sendAmount = .value(piconero)
+            sendAmount = .value(try Self.piconero(forSending: amount))
         } else {
             sendAmount = .all
         }

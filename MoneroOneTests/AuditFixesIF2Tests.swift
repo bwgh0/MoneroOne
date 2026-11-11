@@ -508,6 +508,27 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertTrue(manager.contains("BiometricPrompt.around({ keychain.getPinWithBiometrics() })"))
     }
 
+    // MARK: - I4b Seed cells take the system keyboard only
+
+    func testOnlyASeedCellRefusesKeyboardsFromOtherApps() throws {
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first)
+        let seed1 = SeedWordTextField(), seed2 = SeedWordTextField(), other = UITextField()
+        [seed1, seed2, other].forEach(window.addSubview)
+        defer { [seed1, seed2, other].forEach { $0.resignFirstResponder(); $0.removeFromSuperview() } }
+
+        XCTAssertTrue(SeedKeyboardGuard.allows(.keyboard))
+        XCTAssertTrue(seed1.becomeFirstResponder())
+        XCTAssertFalse(SeedKeyboardGuard.allows(.keyboard))
+        // Focus moves to the next cell: the first one resigns inside.
+        XCTAssertTrue(seed2.becomeFirstResponder())
+        XCTAssertFalse(SeedKeyboardGuard.allows(.keyboard))
+        XCTAssertTrue(other.becomeFirstResponder())
+        XCTAssertTrue(SeedKeyboardGuard.allows(.keyboard), "Other fields keep the user's keyboards")
+        XCTAssertTrue(seed1.becomeFirstResponder())
+        XCTAssertTrue(seed1.resignFirstResponder())
+        XCTAssertTrue(SeedKeyboardGuard.allows(.keyboard))
+    }
+
     // MARK: - Helpers
 
     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async throws {

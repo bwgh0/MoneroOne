@@ -248,6 +248,26 @@ final class SeedWordTextField: UITextField {
         configure()
     }
 
+    override func becomeFirstResponder() -> Bool {
+        // Before super: iOS asks the app about the keyboard while the
+        // field takes focus.
+        SeedKeyboardGuard.editingField = self
+        let became = super.becomeFirstResponder()
+        if !became, SeedKeyboardGuard.editingField === self {
+            SeedKeyboardGuard.editingField = nil
+        }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        // Focus that moves to the next cell set it to that cell already.
+        if resigned, SeedKeyboardGuard.editingField === self {
+            SeedKeyboardGuard.editingField = nil
+        }
+        return resigned
+    }
+
     private func configure() {
         autocorrectionType = .no
         spellCheckingType = .no
@@ -437,5 +457,20 @@ final class SeedSuggestionBar: UIToolbar {
         items.append(.flexibleSpace())
         items.append(hideKeyboardItem)
         setItems(items, animated: false)
+    }
+}
+
+/// Seed words go to the system keyboard only: a keyboard from another app
+/// can send what it reads to its maker. iOS asks the app before it shows a
+/// keyboard from another app; the answer is no while a seed cell edits.
+/// Other fields keep the user's keyboards.
+@MainActor
+enum SeedKeyboardGuard {
+    static weak var editingField: UITextField?
+
+    /// iOS asks at each change of focus (tested with a keyboard extension
+    /// on the simulator), so the answer follows the field.
+    static func allows(_ extensionPoint: UIApplication.ExtensionPointIdentifier) -> Bool {
+        !(extensionPoint == .keyboard && editingField != nil)
     }
 }

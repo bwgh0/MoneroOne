@@ -7,6 +7,7 @@ private let logger = Logger(subsystem: "one.monero.MoneroOne", category: "App")
 
 @main
 struct MoneroOneApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var walletManager: WalletManager
     @StateObject private var priceService: PriceService
     @StateObject private var priceHistoryService: PriceHistoryService
@@ -496,6 +497,14 @@ private extension UIUserInterfaceStyle {
         case .dark: self = .dark
         case .light: self = .light
         default: self = .unspecified
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, shouldAllowExtensionPointIdentifier extensionPointIdentifier: UIApplication.ExtensionPointIdentifier) -> Bool {
+        MainActor.assumeIsolated {
+            SeedKeyboardGuard.allows(extensionPointIdentifier)
         }
     }
 }

@@ -306,6 +306,44 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertFalse(keychain.isLockedOut)
     }
 
+    // MARK: - F4 Try Again keeps the saved wallet
+
+    func testTryAgainAfterALaterStepKeepsTheSavedWalletAndWords() throws {
+        let manager = WalletManager()
+        let words = manager.generatePolyseed()
+        let first = try manager.saveCreatedWallet(savedId: nil, name: "Wallet 1", emoji: "A", mnemonic: words, pin: pin, restoreHeight: nil, displayMnemonic: nil)
+        XCTAssertEqual(manager.wallets.count, 1)
+
+        // A later step (Face ID item, unlock) failed. Try Again, even with
+        // other words in hand, keeps the saved wallet and its words.
+        let again = try manager.saveCreatedWallet(savedId: first, name: "Wallet 1", emoji: "A", mnemonic: manager.generatePolyseed(), pin: pin, restoreHeight: nil, displayMnemonic: nil)
+        XCTAssertEqual(again, first)
+        XCTAssertEqual(manager.wallets.count, 1, "No second wallet")
+        XCTAssertEqual(manager.activeWallet?.id, first)
+        XCTAssertEqual(try keychain.getSeed(pin: pin, walletId: first), words.joined(separator: " "), "The words the user wrote down")
+    }
+
+    func testTryAgainMakesTheSavedWalletActiveAgain() throws {
+        let manager = WalletManager()
+        let first = try manager.saveCreatedWallet(savedId: nil, name: "Wallet 1", emoji: "A", mnemonic: manager.generatePolyseed(), pin: pin, restoreHeight: nil, displayMnemonic: nil)
+        try manager.addWallet(name: "Other", mnemonic: manager.generatePolyseed(), pin: pin)
+        XCTAssertNotEqual(manager.activeWallet?.id, first)
+        let again = try manager.saveCreatedWallet(savedId: first, name: "Wallet 1", emoji: "A", mnemonic: [], pin: pin, restoreHeight: nil, displayMnemonic: nil)
+        XCTAssertEqual(again, first)
+        XCTAssertEqual(manager.activeWallet?.id, first)
+        XCTAssertEqual(WalletStore().activeWalletId, first)
+        XCTAssertEqual(manager.wallets.count, 2)
+    }
+
+    func testAFirstTryThatSavedNothingSavesOnce() throws {
+        let manager = WalletManager()
+        XCTAssertThrowsError(try manager.saveCreatedWallet(savedId: nil, name: "W", emoji: "A", mnemonic: [], pin: pin, restoreHeight: nil, displayMnemonic: nil))
+        XCTAssertTrue(manager.wallets.isEmpty)
+        let words = manager.generatePolyseed()
+        let id = try manager.saveCreatedWallet(savedId: nil, name: "W", emoji: "A", mnemonic: words, pin: pin, restoreHeight: nil, displayMnemonic: nil)
+        XCTAssertEqual(manager.wallets.map(\.id), [id])
+    }
+
     // MARK: - Helpers
 
     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async throws {

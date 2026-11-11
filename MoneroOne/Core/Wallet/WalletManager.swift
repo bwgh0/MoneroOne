@@ -1841,6 +1841,23 @@ class WalletManager: ObservableObject {
         currentPin = pin
     }
 
+    /// Create's save, safe to try again. A wallet an earlier try saved
+    /// (`savedId`) is kept with its words and made active again: Try Again
+    /// after a later step failed never saves a second wallet. Returns the
+    /// wallet's id.
+    func saveCreatedWallet(savedId: UUID?, name: String, emoji: String, mnemonic: [String], pin: String, restoreHeight: UInt64?, displayMnemonic: [String]?) throws -> UUID {
+        if let savedId, let info = wallets.first(where: { $0.id == savedId }) {
+            if activeWallet?.id != savedId {
+                walletStore.setActiveWalletId(savedId)
+                activeWallet = info
+            }
+            return savedId
+        }
+        try addWallet(name: name, emoji: emoji, mnemonic: mnemonic, pin: pin, restoreHeight: restoreHeight, displayMnemonic: displayMnemonic)
+        guard let id = activeWallet?.id else { throw WalletError.saveFailed }
+        return id
+    }
+
     /// Legacy overload preserved for ChangePIN and the test suite.
     /// - When no active wallet exists, behaves like `addWallet` so single-
     ///   wallet flows (and the integration tests written against them)

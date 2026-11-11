@@ -28,6 +28,9 @@ struct CreateWalletView: View {
     @State private var step: Step = .seedType
     @State private var errorMessage: String?
     @State private var showErrorAlert = false
+    /// The wallet a try of the create steps saved. Try Again after a later
+    /// step failed keeps it and its words: no second wallet, no new words.
+    @State private var savedWalletId: UUID?
     @State private var selectedSeedType: WalletManager.SeedType = .polyseed
     /// New PINs are 6 digits. Existing 4-digit PINs still unlock: UnlockView
     /// reads the stored length.
@@ -100,8 +103,14 @@ struct CreateWalletView: View {
         }
         .alert("Error Creating Wallet", isPresented: $showErrorAlert) {
             Button("Try Again") {
-                confirmed = false
-                step = .seedType
+                if savedWalletId != nil {
+                    // Saved, words shown and written down: try the steps
+                    // that failed, with the same wallet.
+                    createWallet()
+                } else {
+                    confirmed = false
+                    step = .seedType
+                }
             }
         } message: {
             Text(errorMessage ?? String(localized: "An unknown error occurred. Please try again."))
@@ -540,7 +549,9 @@ struct CreateWalletView: View {
 
                 let name = walletName.trimmingCharacters(in: .whitespaces).isEmpty ? WalletStore().nextWalletName(existing: walletManager.wallets) : walletName.trimmingCharacters(in: .whitespaces)
                 let emoji = walletEmoji
-                try walletManager.addWallet(
+                let isNew = savedWalletId == nil
+                let walletId = try walletManager.saveCreatedWallet(
+                    savedId: savedWalletId,
                     name: name,
                     emoji: emoji,
                     mnemonic: walletMnemonic ?? mnemonic,
@@ -548,8 +559,9 @@ struct CreateWalletView: View {
                     restoreHeight: chainHeight,
                     displayMnemonic: walletMnemonic == nil ? nil : mnemonic
                 )
+                savedWalletId = walletId
                 // A new wallet: its first payment gets the bigger Money arrives.
-                if let walletId = walletManager.activeWallet?.id {
+                if isNew {
                     MoneyArrivalStore().markFirstPaymentEligible(walletId: walletId)
                 }
 

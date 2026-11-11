@@ -22,6 +22,8 @@
 		5EED00000000000000000028 /* SeedPhraseEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000018 /* SeedPhraseEntryView.swift */; };
 		5EED00000000000000000021 /* SeedWordlists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000011 /* SeedWordlists.swift */; };
 		5EED00000000000000000022 /* LegacySeedCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000012 /* LegacySeedCodec.swift */; };
+		5EED00000000000000000071 /* SeedPassphraseDerivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000070 /* SeedPassphraseDerivation.swift */; };
+		5EED00000000000000000073 /* PassphraseField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000072 /* PassphraseField.swift */; };
 		5EED00000000000000000023 /* PolyseedCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000013 /* PolyseedCodec.swift */; };
 		5EED00000000000000000024 /* SeedPhraseValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000014 /* SeedPhraseValidator.swift */; };
 		5EED00000000000000000025 /* SeedPasteParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000015 /* SeedPasteParser.swift */; };
@@ -31,6 +33,7 @@
 		5EED00000000000000000063 /* SeedPhraseValidatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000053 /* SeedPhraseValidatorTests.swift */; };
 		5EED00000000000000000064 /* LegacyLanguageRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000054 /* LegacyLanguageRestoreTests.swift */; };
 		5EED00000000000000000066 /* SeedEntryModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000056 /* SeedEntryModelTests.swift */; };
+		5EED00000000000000000075 /* SeedPassphraseDerivationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED00000000000000000074 /* SeedPassphraseDerivationTests.swift */; };
 		7E71E0000000000000000004 /* ReviewPromptGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E71E0000000000000000003 /* ReviewPromptGateTests.swift */; };
 		5C0A1A000000000000000002 /* SupportMailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0A1A000000000000000001 /* SupportMailTests.swift */; };
 		57A75E000000000000000006 /* WhatsNewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57A75E000000000000000005 /* WhatsNewTests.swift */; };
@@ -281,6 +284,9 @@
 		5EED00000000000000000018 /* SeedPhraseEntryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedPhraseEntryView.swift; sourceTree = "<group>"; };
 		5EED00000000000000000011 /* SeedWordlists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedWordlists.swift; sourceTree = "<group>"; };
 		5EED00000000000000000012 /* LegacySeedCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacySeedCodec.swift; sourceTree = "<group>"; };
+		5EED00000000000000000070 /* SeedPassphraseDerivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedPassphraseDerivation.swift; sourceTree = "<group>"; };
+		5EED00000000000000000072 /* PassphraseField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassphraseField.swift; sourceTree = "<group>"; };
+		5EED00000000000000000074 /* SeedPassphraseDerivationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedPassphraseDerivationTests.swift; sourceTree = "<group>"; };
 		5EED00000000000000000013 /* PolyseedCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolyseedCodec.swift; sourceTree = "<group>"; };
 		5EED00000000000000000014 /* SeedPhraseValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedPhraseValidator.swift; sourceTree = "<group>"; };
 		5EED00000000000000000015 /* SeedPasteParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedPasteParser.swift; sourceTree = "<group>"; };
@@ -506,6 +512,7 @@
 				5EED00000000000000000018 /* SeedPhraseEntryView.swift */,
 				5EED00000000000000000017 /* SeedWordField.swift */,
 				5EED00000000000000000016 /* SeedEntryModel.swift */,
+				5EED00000000000000000072 /* PassphraseField.swift */,
 			);
 			path = SeedEntry;
 			sourceTree = "<group>";
@@ -517,6 +524,7 @@
 				5EED00000000000000000014 /* SeedPhraseValidator.swift */,
 				5EED00000000000000000013 /* PolyseedCodec.swift */,
 				5EED00000000000000000012 /* LegacySeedCodec.swift */,
+				5EED00000000000000000070 /* SeedPassphraseDerivation.swift */,
 				5EED00000000000000000011 /* SeedWordlists.swift */,
 			);
 			path = Seed;
@@ -535,6 +543,7 @@
 			children = (
 				5EED00000000000000000053 /* SeedPhraseValidatorTests.swift */,
 				5EED00000000000000000054 /* LegacyLanguageRestoreTests.swift */,
+				5EED00000000000000000074 /* SeedPassphraseDerivationTests.swift */,
 				5EED00000000000000000056 /* SeedEntryModelTests.swift */,
 				7E71E0000000000000000003 /* ReviewPromptGateTests.swift */,
 				5C0A1A000000000000000001 /* SupportMailTests.swift */,
@@ -1173,6 +1182,7 @@
 				5EED00000000000000000063 /* SeedPhraseValidatorTests.swift in Sources */,
 				5EED00000000000000000064 /* LegacyLanguageRestoreTests.swift in Sources */,
 				5EED00000000000000000066 /* SeedEntryModelTests.swift in Sources */,
+				5EED00000000000000000075 /* SeedPassphraseDerivationTests.swift in Sources */,
 				7E71E0000000000000000004 /* ReviewPromptGateTests.swift in Sources */,
 				5C0A1A000000000000000002 /* SupportMailTests.swift in Sources */,
 				57A75E000000000000000006 /* WhatsNewTests.swift in Sources */,
@@ -1250,6 +1260,8 @@ D4CA1886455E66B7BC4DD4A0 /* AmountFormattingTests.swift in Sources */,
 				5EED00000000000000000024 /* SeedPhraseValidator.swift in Sources */,
 				5EED00000000000000000023 /* PolyseedCodec.swift in Sources */,
 				5EED00000000000000000022 /* LegacySeedCodec.swift in Sources */,
+				5EED00000000000000000071 /* SeedPassphraseDerivation.swift in Sources */,
+				5EED00000000000000000073 /* PassphraseField.swift in Sources */,
 				5EED00000000000000000021 /* SeedWordlists.swift in Sources */,
 								79EHBYMQ890HSWGX9A766GWT /* TrustedLocation.swift in Sources */,
 				QAMZ0UB2O8VQDF4FSC4AUXUE /* TrustedLocationsManager.swift in Sources */,

@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: bwgh0/MoneroKit.Swift
-          ref: f0c0f98d4d6eb881159ecb85228ab41f5d9f069f
+          ref: a6e249c52bf7e7b958ba03c6fe0f210b8b38e1ed
           path: MoneroKit.Swift
           # Required so `Monero.xcframework/**/*.a` is fetched as
           # the real binary instead of left as an LFS pointer.

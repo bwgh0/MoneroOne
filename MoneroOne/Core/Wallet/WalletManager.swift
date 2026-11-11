@@ -1763,7 +1763,10 @@ class WalletManager: ObservableObject {
         }
     }
 
-    func addWallet(name: String, emoji: String = "\u{1F4B0}", mnemonic: [String], pin: String, restoreHeight: UInt64? = nil) throws {
+    /// `mnemonic` opens the wallet. `displayMnemonic`: for a wallet with a
+    /// passphrase, the words the user wrote down (`mnemonic` is then the
+    /// passphrase seed from `SeedPassphraseDerivation.create`).
+    func addWallet(name: String, emoji: String = "\u{1F4B0}", mnemonic: [String], pin: String, restoreHeight: UInt64? = nil, displayMnemonic: [String]? = nil) throws {
         let seedPhrase = mnemonic.joined(separator: " ")
 
         // Dedupe on the on-disk wallet ID (SHA-256 of seed+network) rather
@@ -1796,10 +1799,11 @@ class WalletManager: ObservableObject {
             userCreatedSubaddressIndices: [],
             cachedPrimaryAddress: nil,
             cachedBalance: nil,
-            derivedWalletId: candidateDerivedId
+            derivedWalletId: candidateDerivedId,
+            hasPassphrase: displayMnemonic != nil
         )
 
-        try keychain.saveSeed(seedPhrase, pin: pin, walletId: walletId)
+        try keychain.saveSeed(seedPhrase, pin: pin, walletId: walletId, displaySeed: displayMnemonic?.joined(separator: " "))
         walletStore.addWallet(info)
         walletStore.setActiveWalletId(walletId)
 
@@ -1822,6 +1826,8 @@ class WalletManager: ObservableObject {
         }
         guard let active = activeWallet else { throw WalletError.saveFailed }
         let seedPhrase = mnemonic.joined(separator: " ")
+        // No app screen calls this. It keeps no passphrase words: a wallet
+        // with a passphrase re-encrypts through `reencryptAllWallets`.
         try keychain.saveSeed(seedPhrase, pin: pin, walletId: active.id)
         currentPin = pin
         if let h = restoreHeight {
@@ -1829,7 +1835,16 @@ class WalletManager: ObservableObject {
         }
     }
 
-    func restoreWallet(name: String, emoji: String = "\u{1F4B0}", mnemonic typedMnemonic: [String], pin: String, restoreDate: Date? = nil) async throws {
+    /// `displayMnemonic`: for a restore with a passphrase, the words the
+    /// user typed; `typedMnemonic` is then the passphrase seed from
+    /// `SeedPassphraseDerivation.restore`. `birthdayPolyseed`: that
+    /// result's `birthdayPolyseed`, for a Polyseed with a passphrase. The
+    /// scan starts at `MoneroWallet.polyseedRestoreHeight(seed:)` of it,
+    /// saved here as the wallet's restore height: the 25-word seed of a
+    /// plain Polyseed with a passphrase carries no birthday. A Polyseed with
+    /// no passphrase saves height 0, and `MoneroWallet.create` runs the same
+    /// function on the seed itself.
+    func restoreWallet(name: String, emoji: String = "\u{1F4B0}", mnemonic typedMnemonic: [String], pin: String, restoreDate: Date? = nil, displayMnemonic: [String]? = nil, birthdayPolyseed: [String]? = nil) async throws {
         // Same validator as the entry screen. Save the list words it
         // resolves to, never the typed text: a BIP39 prefix such as "aban"
         // would otherwise derive a different wallet.
@@ -1851,7 +1866,13 @@ class WalletManager: ObservableObject {
         cacheActiveWalletData()
 
         var height: UInt64 = 0
-        if let date = restoreDate {
+        if let birthdayPolyseed {
+            // `create` uses a height above 0 as is: one margin, never 0.
+            guard let start = MoneroWallet.polyseedRestoreHeight(seed: birthdayPolyseed), start > 0 else {
+                throw WalletError.invalidMnemonic
+            }
+            height = start
+        } else if let date = restoreDate {
             height = UInt64(RestoreHeight.getHeight(date: date))
         }
 
@@ -1867,10 +1888,11 @@ class WalletManager: ObservableObject {
             userCreatedSubaddressIndices: [],
             cachedPrimaryAddress: nil,
             cachedBalance: nil,
-            derivedWalletId: candidateDerivedId
+            derivedWalletId: candidateDerivedId,
+            hasPassphrase: displayMnemonic != nil
         )
 
-        try keychain.saveSeed(seedPhrase, pin: pin, walletId: walletId)
+        try keychain.saveSeed(seedPhrase, pin: pin, walletId: walletId, displaySeed: displayMnemonic?.joined(separator: " "))
         walletStore.addWallet(info)
         walletStore.setActiveWalletId(walletId)
 
@@ -1942,7 +1964,7 @@ class WalletManager: ObservableObject {
     /// height, subaddresses and sync state, and its stored cache id stays
     /// the one `create()` derives, so wallet2 files still on this iPhone open
     /// as before. Call `unlock(pin:)` next, as after any restore.
-    func restoreWalletNeedingRestore(_ match: NeedsRestoreMatch, mnemonic: [String], pin: String, name: String, emoji: String) throws {
+    func restoreWalletNeedingRestore(_ match: NeedsRestoreMatch, mnemonic: [String], pin: String, name: String, emoji: String, displayMnemonic: [String]? = nil) throws {
         guard let wallet = wallets.first(where: { $0.id == match.walletId }),
               walletsNeedingRestore.contains(wallet.id), !wallet.isViewOnly else {
             throw WalletError.saveFailed
@@ -1976,10 +1998,11 @@ class WalletManager: ObservableObject {
             cachedPrimaryAddress: wallet.cachedPrimaryAddress,
             cachedBalance: wallet.cachedBalance,
             derivedWalletId: cacheId,
-            deviceWalletId: wallet.deviceWalletId
+            deviceWalletId: wallet.deviceWalletId,
+            hasPassphrase: displayMnemonic != nil
         )
 
-        try keychain.saveSeed(seedPhrase, pin: pin, walletId: wallet.id)
+        try keychain.saveSeed(seedPhrase, pin: pin, walletId: wallet.id, displaySeed: displayMnemonic?.joined(separator: " "))
         walletStore.updateWallet(restored)
         walletStore.setActiveWalletId(wallet.id)
 
@@ -3920,6 +3943,21 @@ class WalletManager: ObservableObject {
         return mnemonic
     }
 
+    /// The words the user wrote down, for the active wallet with a
+    /// passphrase (Backup Seed). Nil for a wallet without a passphrase and
+    /// for a wrong PIN. Same wallet check as `getSeedPhrase`.
+    func getDisplaySeedPhrase(pin: String, expectedWalletId: UUID) throws -> [String]? {
+        guard let active = activeWallet else { return nil }
+        guard active.id == expectedWalletId else {
+            throw WalletError.walletMismatch
+        }
+        guard active.hasPassphrase,
+              let phrase = try keychain.getDisplaySeed(pin: pin, walletId: expectedWalletId) else {
+            return nil
+        }
+        return phrase.split(separator: " ").map(String.init)
+    }
+
     /// Fetch the address + private view key for a view-only wallet. Used by
     /// the Backup screen to export the same pair the user originally pasted.
     func getViewOnlyKeys(pin: String) throws -> (address: String, viewKey: String)? {
@@ -4443,7 +4481,7 @@ class WalletManager: ObservableObject {
     /// loop hit `invalidPin` on those entries and aborted the whole PIN
     /// change, leaving mixed installs unable to rotate.
     func reencryptAllWallets(oldPin: String, newPin: String) throws {
-        var seeds: [(UUID, String)] = []
+        var seeds: [(UUID, String, String?)] = []
         var viewOnlyKeys: [(UUID, String, String)] = []
         // Wallets that need restore have no keys to re-encrypt. A later
         // restore saves them under the PIN in use then.
@@ -4453,7 +4491,9 @@ class WalletManager: ObservableObject {
                 guard let seed = try keychain.getSeed(pin: oldPin, walletId: wallet.id) else {
                     throw WalletError.invalidPin
                 }
-                seeds.append((wallet.id, seed))
+                // The words a passphrase wallet's user wrote down.
+                let displaySeed = try keychain.getDisplaySeed(pin: oldPin, walletId: wallet.id)
+                seeds.append((wallet.id, seed, displaySeed))
             case .viewOnly, .hardware:
                 guard let keys = try keychain.getViewOnly(pin: oldPin, walletId: wallet.id) else {
                     throw WalletError.invalidPin
@@ -4462,8 +4502,8 @@ class WalletManager: ObservableObject {
             }
         }
 
-        for (walletId, seed) in seeds {
-            try keychain.saveSeed(seed, pin: newPin, walletId: walletId)
+        for (walletId, seed, displaySeed) in seeds {
+            try keychain.saveSeed(seed, pin: newPin, walletId: walletId, displaySeed: displaySeed)
         }
         for (walletId, address, viewKey) in viewOnlyKeys {
             try keychain.saveViewOnly(address: address, viewKey: viewKey, pin: newPin, walletId: walletId)

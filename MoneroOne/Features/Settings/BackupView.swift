@@ -14,6 +14,10 @@ struct BackupView: View {
     @State private var legacySeed: [String]?
     @State private var polyseedWords: [String]?
     @State private var selectedFormat = 0  // 0 = original, 1 = alternate
+    /// True when the seed shown is the one the user wrote down for a
+    /// passphrase wallet. Those words open the wallet only with the
+    /// passphrase, which the app never stores.
+    @State private var needsPassphrase = false
     /// Wallet this screen was opened for. Captured at `.onAppear` so a
     /// mid-session wallet switch can't redirect the seed read to another
     /// wallet — if the active wallet ID diverges from this, dismiss.
@@ -124,7 +128,12 @@ struct BackupView: View {
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
 
-            if !alternateFormats.isEmpty {
+            if needsPassphrase {
+                Text("This wallet also needs its passphrase.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else if !alternateFormats.isEmpty {
                 Picker("Format", selection: $selectedFormat) {
                     Text("Original (\(seedPhrase.count) words)").tag(0)
                     ForEach(Array(alternateFormats.enumerated()), id: \.offset) { index, format in
@@ -211,9 +220,22 @@ struct BackupView: View {
         }
         do {
             if let seed = try walletManager.getSeedPhrase(pin: pin, expectedWalletId: boundId) {
-                seedPhrase = seed
-                legacySeed = walletManager.getLegacySeed()
-                polyseedWords = walletManager.getPolyseed()
+                // A passphrase wallet stores the words the user wrote down
+                // apart from the words that open it. Show the written-down
+                // words, and no alternate formats: those come from the
+                // effective key and would restore without the passphrase.
+                if walletManager.activeWallet?.hasPassphrase == true,
+                   let display = try walletManager.getDisplaySeedPhrase(pin: pin, expectedWalletId: boundId) {
+                    seedPhrase = display
+                    legacySeed = nil
+                    polyseedWords = nil
+                    needsPassphrase = true
+                } else {
+                    seedPhrase = seed
+                    legacySeed = walletManager.getLegacySeed()
+                    polyseedWords = walletManager.getPolyseed()
+                    needsPassphrase = false
+                }
                 isUnlocked = true
                 errorMessage = nil
             } else {

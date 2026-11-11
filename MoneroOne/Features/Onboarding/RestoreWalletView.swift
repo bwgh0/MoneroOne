@@ -31,6 +31,13 @@ struct RestoreWalletView: View {
 
     /// The typed seed words, in memory only; cleared when the flow ends.
     @State private var seedEntry = SeedEntryModel()
+    /// "Use a Passphrase" under the word grid.
+    @State private var usePassphrase = false
+    @State private var passphrase = ""
+    @State private var passphraseFocused = false
+    /// The words and passphrase seed that Continue checked; the restore
+    /// saves these. Nil without a passphrase.
+    @State private var passphraseSeed: PassphraseSeed?
     /// The seed step's Continue stays at the bottom, behind the keyboard; the
     /// grid takes its room while the keyboard is up.
     @State private var keyboardShown = false
@@ -127,6 +134,8 @@ struct RestoreWalletView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
             seedEntry.reset()
+            passphrase = ""
+            passphraseSeed = nil
         }
         .alert("Error Restoring Wallet", isPresented: $showErrorAlert) {
             Button("OK") {
@@ -138,6 +147,14 @@ struct RestoreWalletView: View {
     }
 
     private static let seedTopID = "seedTop"
+    private static let passphraseID = "passphrase"
+
+    /// A typed phrase and the wallet it opens with the passphrase.
+    private struct PassphraseSeed: Equatable {
+        let typedWords: [String]
+        let passphrase: String
+        let restored: SeedPassphraseDerivation.Restored
+    }
 
     /// The seed step is wider on wide screens (the Duo inner display), so the
     /// word grid gets 4 columns and shows most of a 25-word phrase at once.
@@ -163,6 +180,15 @@ struct RestoreWalletView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     SeedPhraseEntryView(model: seedEntry)
+
+                    PassphraseSection(
+                        isOn: $usePassphrase,
+                        passphrase: $passphrase,
+                        isLocked: seedEntry.encryptedPolyseedWords != nil,
+                        idPrefix: "restore",
+                        onFocusChange: { passphraseFocused = $0 }
+                    )
+                    .id(Self.passphraseID)
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -198,9 +224,27 @@ struct RestoreWalletView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                if passphraseFocused {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(Self.passphraseID, anchor: .bottom)
+                    }
+                    return
+                }
                 guard let index = seedEntry.focusedIndex else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo(index)
+                }
+            }
+            // An encrypted Polyseed opens only with its passphrase.
+            .onChange(of: seedEntry.encryptedPolyseedWords != nil) { _, encrypted in
+                if encrypted { usePassphrase = true }
+            }
+            // The switch reveals the field below the fold, behind the
+            // pinned Continue: bring it into view.
+            .onChange(of: usePassphrase) { _, isOn in
+                guard isOn else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(Self.passphraseID, anchor: .bottom)
                 }
             }
             // The status line sits under the grid: bring it up when it has
@@ -240,14 +284,14 @@ struct RestoreWalletView: View {
                         .font(.callout.weight(.semibold))
                 }
             }
-            .foregroundStyle(seedEntry.isValid && !isCheckingSeed ? Color.brand : Color.gray)
+            .foregroundStyle(canContinueSeed && !isCheckingSeed ? Color.brand : Color.gray)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
         }
         .glassButtonStyle()
-        .disabled(!seedEntry.isValid || isCheckingSeed || isMatching)
+        .disabled(!canContinueSeed || isCheckingSeed || isMatching)
         .accessibilityLabel("Continue")
-        .accessibilityHint(seedEntry.isValid ? "Double tap to proceed with your seed phrase" : "Enter a valid seed phrase to continue")
+        .accessibilityHint(canContinueSeed ? "Double tap to proceed with your seed phrase" : "Enter a valid seed phrase to continue")
         .accessibilityIdentifier("restore.continueButton")
         .accessibilityHidden(keyboardShown)
         .padding(.top, 8)
@@ -461,6 +505,26 @@ struct RestoreWalletView: View {
         seedEntry.format == .polyseed
     }
 
+    /// A valid phrase, and with the switch on a passphrase under the cap.
+    /// An encrypted Polyseed needs the switch on.
+    private var canContinueSeed: Bool {
+        if usePassphrase {
+            return seedEntry.phraseWords != nil && !passphrase.isEmpty
+                && !SeedPassphraseDerivation.isTooLong(passphrase)
+        }
+        return seedEntry.isValid
+    }
+
+    /// The words that open the wallet for what is on screen now: the
+    /// checked passphrase seed while the words and switch are unchanged,
+    /// else the valid list words.
+    private var seedWords: [String]? {
+        guard usePassphrase else { return seedEntry.validWords }
+        guard let passphraseSeed, seedEntry.phraseWords == passphraseSeed.typedWords,
+              passphrase == passphraseSeed.passphrase else { return nil }
+        return passphraseSeed.restored.words
+    }
+
     private var canProceed: Bool {
         pin.count == selectedPINLength && pin == confirmPin
     }
@@ -522,8 +586,35 @@ struct RestoreWalletView: View {
 
         // Continue is enabled only for a valid phrase (wallet2 / Polyseed /
         // BIP39 checksum); these are the canonical list words.
-        guard let words = seedEntry.validWords else { return }
+        guard canContinueSeed, let typedWords = seedEntry.phraseWords else { return }
+        passphraseSeed = nil
 
+        guard usePassphrase else {
+            proceed(with: typedWords)
+            return
+        }
+        // The 25-word offset runs cn_slow_hash: off the main actor.
+        isCheckingSeed = true
+        let typedPassphrase = passphrase
+        Task {
+            let restored = await Task.detached {
+                try? SeedPassphraseDerivation.restore(words: typedWords, passphrase: typedPassphrase)
+            }.value
+            isCheckingSeed = false
+            guard step == .enterSeed, seedEntry.phraseWords == typedWords, passphrase == typedPassphrase,
+                  usePassphrase else { return }
+            guard let restored else {
+                seedEntry.showError(String(localized: "Invalid seed phrase. Please check your words and try again."))
+                return
+            }
+            passphraseSeed = PassphraseSeed(typedWords: typedWords, passphrase: typedPassphrase, restored: restored)
+            proceed(with: restored.words)
+        }
+    }
+
+    /// The checks after Continue, on the words that open the wallet (with
+    /// a passphrase, the passphrase seed).
+    private func proceed(with words: [String]) {
         if let target = needsRestoreTarget {
             matchWalletNeedingRestore(target, words: words)
             return
@@ -548,7 +639,7 @@ struct RestoreWalletView: View {
             }
             // The grid stays editable during the check: act only on the
             // phrase that was checked.
-            guard step == .enterSeed, seedEntry.validWords == words else { return }
+            guard step == .enterSeed, seedWords == words else { return }
             if let result {
                 seedEntry.showError(result.localizedDescription)
             } else {
@@ -589,7 +680,7 @@ struct RestoreWalletView: View {
                 let match = try await walletManager.matchWalletNeedingRestore(mnemonic: words, walletId: walletId)
                 // The grid stays editable during the check: act only on the
                 // phrase that was checked.
-                guard step == .enterSeed, seedEntry.validWords == words else { return }
+                guard step == .enterSeed, seedWords == words else { return }
                 if let wallet = walletManager.wallets.first(where: { $0.id == match.walletId }) {
                     walletName = wallet.name
                     walletEmoji = wallet.emoji
@@ -602,7 +693,7 @@ struct RestoreWalletView: View {
                     step = .setPIN
                 }
             } catch {
-                guard step == .enterSeed, seedEntry.validWords == words else { return }
+                guard step == .enterSeed, seedWords == words else { return }
                 seedEntry.showError(error.localizedDescription)
             }
         }
@@ -717,14 +808,27 @@ struct RestoreWalletView: View {
                 } else {
                     restoreDate = useCreationDate ? walletCreationDate : nil
                 }
+                // With a passphrase: save the passphrase seed, and the
+                // typed words for Backup Seed.
+                let passphraseSeed = usePassphrase ? passphraseSeed : nil
+                if usePassphrase, passphraseSeed == nil { throw WalletError.invalidMnemonic }
 
                 let name = walletName.trimmingCharacters(in: .whitespaces).isEmpty ? WalletStore().nextWalletName(existing: walletManager.wallets) : walletName.trimmingCharacters(in: .whitespaces)
                 let emoji = walletEmoji
-                guard let words = seedEntry.validWords else { throw WalletError.invalidMnemonic }
+                guard let words = seedWords else { throw WalletError.invalidMnemonic }
+                let displayWords = passphraseSeed?.typedWords
                 if let match = needsRestoreMatch {
-                    try walletManager.restoreWalletNeedingRestore(match, mnemonic: words, pin: pin, name: name, emoji: emoji)
+                    try walletManager.restoreWalletNeedingRestore(match, mnemonic: words, pin: pin, name: name, emoji: emoji, displayMnemonic: displayWords)
                 } else {
-                    try await walletManager.restoreWallet(name: name, emoji: emoji, mnemonic: words, pin: pin, restoreDate: restoreDate)
+                    try await walletManager.restoreWallet(
+                        name: name,
+                        emoji: emoji,
+                        mnemonic: words,
+                        pin: pin,
+                        restoreDate: restoreDate,
+                        displayMnemonic: displayWords,
+                        birthdayPolyseed: passphraseSeed?.restored.birthdayPolyseed
+                    )
                 }
 
                 if !isAddingWallet {

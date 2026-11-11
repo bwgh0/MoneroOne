@@ -4589,6 +4589,23 @@ class WalletManager: ObservableObject {
         currentPin = newPin
     }
 
+    /// Change PIN: every wallet on `newPin`, then the PIN length and the
+    /// Face ID unlock item. It throws only when the wallets stay on the old
+    /// PIN. When the Face ID item cannot take the new PIN, Face ID unlock
+    /// turns off (the user turns it on again in Security): the PIN did
+    /// change, and an item with the old PIN would feed a wrong PIN into the
+    /// lockout at each Face ID unlock.
+    func changePIN(from oldPin: String, to newPin: String) throws {
+        try reencryptAllWallets(oldPin: oldPin, newPin: newPin)
+        keychain.savePinLength(newPin.count)
+        guard hasBiometricPinStored else { return }
+        do {
+            try enableBiometricUnlock(pin: newPin)
+        } catch {
+            disableBiometricUnlock()
+        }
+    }
+
     /// The restore check for the seed step (a wallet is being added), before
     /// the person goes on. See `checkForDuplicateRestore`.
     func checkForDuplicateSeed(seedPhrase: String, pin: String) async throws {

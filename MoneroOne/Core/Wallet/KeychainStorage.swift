@@ -477,6 +477,9 @@ class KeychainStorage {
     func savePinForBiometrics(_ pin: String) throws {
         // Delete existing biometric PIN if present
         deleteBiometricPin()
+#if DEBUG
+        if Self.failWriteForTesting?(biometricPinKey) == true { throw KeychainError.saveFailed }
+#endif
 
         // Create access control requiring biometric authentication
         var error: Unmanaged<CFError>?

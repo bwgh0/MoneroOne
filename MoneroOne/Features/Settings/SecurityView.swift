@@ -301,14 +301,9 @@ struct ChangePINView: View {
         errorMessage = nil
 
         do {
-            // Re-encrypt all wallets with new PIN
-            try walletManager.reencryptAllWallets(oldPin: currentPIN, newPin: newPIN)
-            KeychainStorage().savePinLength(selectedPINLength)
-
-            // Update biometric PIN if enabled
-            if walletManager.hasBiometricPinStored {
-                try walletManager.enableBiometricUnlock(pin: newPIN)
-            }
+            // Every wallet on the new PIN, or (on a throw) every wallet still
+            // on the old one. Face ID unlock follows, or turns off.
+            try walletManager.changePIN(from: currentPIN, to: newPIN)
 
             // Save new PIN length preference
             preferredPINLength = selectedPINLength

@@ -344,6 +344,39 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertEqual(manager.wallets.map(\.id), [id])
     }
 
+    // MARK: - Change PIN message
+
+    func testChangePINReportsSuccessWhenOnlyTheFaceIDItemFails() throws {
+        let manager = try managerWithWallet()
+        let id = try XCTUnwrap(manager.activeWallet?.id)
+        let words = try XCTUnwrap(try keychain.getSeed(pin: pin, walletId: id))
+        // The sim may refuse the item (no passcode set); the rule holds either way.
+        let hadFaceID = (try? keychain.savePinForBiometrics(pin)) != nil
+        KeychainStorage.failWriteForTesting = { $0.hasSuffix(".biometricpin") }
+        defer { KeychainStorage.failWriteForTesting = nil }
+
+        XCTAssertNoThrow(try manager.changePIN(from: pin, to: "654321"), "The PIN changed: no \"Failed to change PIN\"")
+        XCTAssertEqual(try keychain.getSeed(pin: "654321", walletId: id), words)
+        XCTAssertFalse(keychain.hasBiometricPin(), "Face ID unlock is off, never left with the old PIN (had it: \(hadFaceID))")
+        XCTAssertEqual(keychain.getPinLength(), 6)
+        keychain.resetFailedAttempts()
+    }
+
+    func testChangePINWithTheWrongPINChangesNothing() throws {
+        let manager = try managerWithWallet()
+        let id = try XCTUnwrap(manager.activeWallet?.id)
+        XCTAssertThrowsError(try manager.changePIN(from: "000000", to: "654321"))
+        keychain.resetFailedAttempts()
+        XCTAssertNotNil(try keychain.getSeed(pin: pin, walletId: id))
+    }
+
+    func testChangePINViewNoLongerSaysFailedAfterTheWalletsChanged() throws {
+        let view = try String(contentsOf: Self.appSource("Features/Settings/SecurityView.swift"), encoding: .utf8)
+        let body = try XCTUnwrap(view.range(of: "private func changePIN()").map { String(view[$0.lowerBound...].prefix(900)) })
+        XCTAssertTrue(body.contains("walletManager.changePIN(from: currentPIN, to: newPIN)"))
+        XCTAssertFalse(body.contains("enableBiometricUnlock"), "The Face ID item can no longer turn a done change into an error")
+    }
+
     // MARK: - Helpers
 
     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async throws {

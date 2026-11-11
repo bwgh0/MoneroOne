@@ -201,6 +201,14 @@ final class AuditFixesIF3Tests: XCTestCase {
         XCTAssertEqual(keychain.readConfirmSends(), .off)
     }
 
+    func testRemoveAllTurnsConfirmSendsBackOn() {
+        // Remove All is the full wipe: the next wallet starts with
+        // Confirm Sends on, as a new install does.
+        XCTAssertTrue(keychain.setConfirmSends(false))
+        WalletManager().deleteAllWallets()
+        XCTAssertEqual(keychain.readConfirmSends(), .on)
+    }
+
     // MARK: - H1(c) turning it off still needs I2's approval
 
     func testTurningOffNeedsTheApproval() async {

@@ -4303,6 +4303,9 @@ class WalletManager: ObservableObject {
         // Face ID on the next wallet's PIN screen and fail with that PIN,
         // which counts toward the lockout.
         keychain.deleteBiometricPin()
+        // A full wipe starts the next wallet with Confirm Sends on, as a
+        // new install does.
+        keychain.setConfirmSends(true)
     }
 
     /// `switchToNext`: with the session PIN, deleting the active wallet opens

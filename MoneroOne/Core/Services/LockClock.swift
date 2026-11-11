@@ -56,6 +56,22 @@ enum AutoLockPolicy {
     }
 }
 
+/// The Unlock screen's lockout countdown. It runs on `LockClock`, as the
+/// Keychain check does, so a change of the date and time does not move it.
+struct LockoutCountdown: Equatable {
+    /// `LockClock` time at the end of the wait.
+    let end: TimeInterval
+
+    init(remainingSeconds: Int, now: TimeInterval = LockClock.now()) {
+        end = now + TimeInterval(remainingSeconds)
+    }
+
+    /// Whole seconds left at `now`; 0 once the wait is over.
+    func secondsLeft(now: TimeInterval = LockClock.now()) -> Int {
+        max(0, Int(end - now))
+    }
+}
+
 /// The PIN lockout's wait, kept in the Keychain. It counts on `LockClock`,
 /// so moving the date forward does not end it. After a reboot the clock
 /// starts again from 0: the wait then starts again in full, so a reboot

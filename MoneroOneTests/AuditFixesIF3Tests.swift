@@ -3,7 +3,7 @@ import XCTest
 @testable import MoneroOne
 
 /// The 1.1.1 audit fixes of phase iF3 (AUDIT-FIXES.md): Confirm Sends in
-/// the Keychain (H1(c)).
+/// the Keychain (H1(c)) and the Unlock countdown on the lock clock.
 @MainActor
 final class AuditFixesIF3Tests: XCTestCase {
 
@@ -22,6 +22,7 @@ final class AuditFixesIF3Tests: XCTestCase {
         KeychainStorage.failWriteForTesting = nil
         KeychainStorage.confirmSendsReadStatusForTesting = nil
         keychain.deleteConfirmSendsForTesting()
+        keychain.resetFailedAttempts()
         UserDefaults().removePersistentDomain(forName: suiteName)
         UserDefaults.standard.removeObject(forKey: "isTestnet")
     }
@@ -251,5 +252,40 @@ final class AuditFixesIF3Tests: XCTestCase {
         XCTAssertTrue(security.contains("approvalGate.approve(reason: String(localized: \"Confirm Sends\")"))
         let app = try String(contentsOf: AuditFixesIF2Tests.appSource("MoneroOneApp.swift"), encoding: .utf8)
         XCTAssertTrue(app.contains("KeychainStorage().migrateConfirmSendsIfNeeded()"))
+    }
+
+    // MARK: - The Unlock countdown
+
+    func testTheCountdownRunsOnTheLockClock() {
+        let countdown = LockoutCountdown(remainingSeconds: 120, now: 1000)
+        XCTAssertEqual(countdown.end, 1120)
+        XCTAssertEqual(countdown.secondsLeft(now: 1000), 120)
+        XCTAssertEqual(countdown.secondsLeft(now: 1059.5), 60)
+        XCTAssertEqual(countdown.secondsLeft(now: 1119.9), 0)
+        XCTAssertEqual(countdown.secondsLeft(now: 1120), 0)
+        XCTAssertEqual(countdown.secondsLeft(now: 5000), 0)
+    }
+
+    func testTheCountdownShowsTheKeychainWait() {
+        keychain.lockoutForTesting = PINLockout(bootID: LockClock.bootID(), start: LockClock.now(), duration: 120)
+        let remaining = keychain.lockoutRemainingSeconds
+        XCTAssertEqual(remaining, 120, accuracy: 1)
+        let countdown = LockoutCountdown(remainingSeconds: remaining)
+        XCTAssertEqual(countdown.secondsLeft(), remaining, accuracy: 1)
+        // Both count on the same clock: the end is the Keychain's end.
+        XCTAssertEqual(countdown.end, LockClock.now() + Double(keychain.lockoutRemainingSeconds), accuracy: 1.5)
+    }
+
+    func testTheUnlockCountdownNoLongerReadsTheWallClock() throws {
+        let unlock = try String(contentsOf: AuditFixesIF2Tests.appSource("Features/Onboarding/UnlockView.swift"), encoding: .utf8)
+        XCTAssertFalse(unlock.contains("lockoutEndDate"))
+        XCTAssertFalse(unlock.contains("timeIntervalSinceNow"))
+        XCTAssertFalse(unlock.contains("Date().addingTimeInterval"))
+        XCTAssertTrue(unlock.contains("LockoutCountdown(remainingSeconds: remainingSeconds)"))
+        XCTAssertTrue(unlock.contains("countdown.secondsLeft()"))
+        let clock = try String(contentsOf: AuditFixesIF2Tests.appSource("Core/Services/LockClock.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(clock.range(of: "struct LockoutCountdown"))
+        let end = try XCTUnwrap(clock.range(of: "struct PINLockout"))
+        XCTAssertFalse(clock[start.lowerBound..<end.lowerBound].contains("Date("))
     }
 }

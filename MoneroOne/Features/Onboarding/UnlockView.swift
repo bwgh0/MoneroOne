@@ -15,7 +15,8 @@ struct UnlockView: View {
     /// Second step of Forgot PIN: removing every wallet is permanent.
     @State private var showRemoveAllConfirmation = false
     @State private var lockoutTimer: Timer?
-    @State private var lockoutEndDate: Date?
+    /// The lockout wait on `LockClock`, as the Keychain check counts it.
+    @State private var lockoutCountdown: LockoutCountdown?
     /// Short screens (iPhone Duo cover, SE, landscape): smaller logo, tighter stack.
     @State private var isSquat = false
 
@@ -196,7 +197,7 @@ struct UnlockView: View {
                 try await walletManager.unlock(pin: pin)
                 // Success - ContentView will show MainTabView
             } catch KeychainError.lockedOut(let remainingSeconds) {
-                lockoutEndDate = Date().addingTimeInterval(Double(remainingSeconds))
+                lockoutCountdown = LockoutCountdown(remainingSeconds: remainingSeconds)
                 updateLockoutMessage()
                 startLockoutTimer()
                 pin = ""
@@ -217,11 +218,11 @@ struct UnlockView: View {
     }
 
     private func updateLockoutMessage() {
-        guard let endDate = lockoutEndDate else { return }
-        let remaining = Int(endDate.timeIntervalSinceNow)
+        guard let countdown = lockoutCountdown else { return }
+        let remaining = countdown.secondsLeft()
         if remaining <= 0 {
             errorMessage = nil
-            lockoutEndDate = nil
+            lockoutCountdown = nil
             lockoutTimer?.invalidate()
             lockoutTimer = nil
         } else {

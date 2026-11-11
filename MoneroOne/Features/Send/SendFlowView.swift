@@ -313,17 +313,17 @@ struct SendFlowView: View {
         let outcome = walletManager.lastHardwareSessionOutcome
         walletManager.pendingBroadcastStep = nil
         // Before the refresh, so the new row shows with its name.
-        if case .sentTransaction(let txId, _) = outcome, !isLinkMode {
-            recordWalletSend(txid: txId)
+        if case .sentTransaction(let txId, let paid) = outcome {
+            if !isLinkMode { recordWalletSend(txid: txId) }
+            // After Send All, Sending and Sent show what the transaction
+            // paid, as a software wallet's send does, not the balance.
+            sentAmount = paid
         }
         Task {
             await walletManager.refresh()
             await MainActor.run {
                 switch outcome {
-                case .sentTransaction(let txId, let paid):
-                    // After Send All, Sent shows what the transaction paid,
-                    // as a software wallet's send does, not the balance.
-                    sentAmount = paid
+                case .sentTransaction(let txId, _):
                     if isLinkMode, let linkRecordId {
                         PaymentLinkFunder.markFunded(id: linkRecordId, txid: txId)
                     }
@@ -548,7 +548,7 @@ struct SendFlowView: View {
         case .sending, .success, .error:
             SendStatusStep(
                 phase: shown,
-                amountString: SentAmount.text(typed: amountString, isSendingAll: isSendingAll, sent: sentAmount),
+                amountString: SentAmount.text(typed: amountString, isSendingAll: isSendingAll, sent: sentAmount ?? signedAmount),
                 priceService: priceService,
                 onDone: {
                     if isTransfer { onTransferDone?() }
@@ -592,6 +592,16 @@ struct SendFlowView: View {
             )
             .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeInOut(duration: 0.35))))
         }
+    }
+
+    /// What the signed transaction pays, before Sent: the one the review
+    /// built (software), or the one the Trezor signed. Sending shows it
+    /// after Send All, where the field holds the balance.
+    private var signedAmount: Decimal? {
+        if walletManager.requiresHardwareSession {
+            return walletManager.hardwareSentAmount
+        }
+        return preparedSend.map { SendReviewFee.xmr($0.amount) }
     }
 
     /// Confirm on the link review: authenticate, save the envelope, fund it.

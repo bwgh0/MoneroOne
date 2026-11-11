@@ -377,6 +377,32 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertFalse(body.contains("enableBiometricUnlock"), "The Face ID item can no longer turn a done change into an error")
     }
 
+    // MARK: - Send All amount while Sending
+
+    func testSendingAfterSendAllShowsWhatTheSignedTransactionPays() {
+        // The field holds the balance; the transaction pays it less the fee.
+        let prepared = SendReviewFee.xmr(8_493_784_000_000)
+        XCTAssertEqual(SentAmount.text(typed: "8.4963832", isSendingAll: true, sent: prepared), "8.493784")
+        XCTAssertEqual(SentAmount.text(typed: "1.5", isSendingAll: false, sent: prepared), "1.5",
+                       "A typed amount shows as typed")
+    }
+
+    func testTheSendingStepReadsTheSignedAmount() throws {
+        let view = try String(contentsOf: Self.appSource("Features/Send/SendFlowView.swift"), encoding: .utf8)
+        XCTAssertTrue(view.contains("sent: sentAmount ?? signedAmount"))
+        let body = try XCTUnwrap(view.range(of: "private var signedAmount: Decimal?").map { String(view[$0.lowerBound...].prefix(400)) })
+        XCTAssertTrue(body.contains("walletManager.hardwareSentAmount"), "Trezor: what the device signed")
+        XCTAssertTrue(body.contains("preparedSend.map { SendReviewFee.xmr($0.amount) }"), "Software: what the review built")
+    }
+
+    func testANewHardwareRunDropsTheLastSignedAmount() {
+        let manager = WalletManager()
+        manager.setHardwareSentAmountForTesting(Decimal(string: "2.5"))
+        XCTAssertEqual(manager.hardwareSessionState, .idle)
+        manager.clearTerminalSessionState()
+        XCTAssertNil(manager.hardwareSentAmount, "Sending must not show the amount of an earlier run")
+    }
+
     // MARK: - Helpers
 
     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async throws {

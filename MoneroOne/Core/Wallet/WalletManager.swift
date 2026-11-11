@@ -264,8 +264,9 @@ class WalletManager: ObservableObject {
     }
     @Published private(set) var lastHardwareSessionOutcome: HardwareSessionOutcome?
     /// The amount of the transaction the running hardware session signed,
-    /// for `HardwareSessionOutcome.sentTransaction`.
-    private var hardwareSentAmount: Decimal?
+    /// for `HardwareSessionOutcome.sentTransaction`. Send's Sending step
+    /// shows it after Send All. Nil from the start of the next run.
+    @Published private(set) var hardwareSentAmount: Decimal?
 
     /// A hardware session runs, from its start until the view wallet is
     /// back. The state can read idle meanwhile (Cancel resets it), so this
@@ -409,6 +410,7 @@ class WalletManager: ObservableObject {
         case .complete, .failed:
             hardwareSessionState = .idle
             lastHardwareSessionOutcome = nil
+            hardwareSentAmount = nil
         case .idle:
             // State was already reset (e.g. by `resetHardwareSessionState`
             // when the user dismissed the previous run) but the outcome may
@@ -418,6 +420,7 @@ class WalletManager: ObservableObject {
             // success, showing a real-looking hash for a transaction that was
             // never broadcast.
             lastHardwareSessionOutcome = nil
+            hardwareSentAmount = nil
         default:
             break
         }
@@ -1494,6 +1497,11 @@ class WalletManager: ObservableObject {
     /// Tests set the session PIN without the Keychain.
     func setCurrentPinForTesting(_ pin: String?) {
         currentPin = pin
+    }
+
+    /// Tests set what a hardware session signed.
+    func setHardwareSentAmountForTesting(_ amount: Decimal?) {
+        hardwareSentAmount = amount
     }
     #endif
     private var isRefreshing = false

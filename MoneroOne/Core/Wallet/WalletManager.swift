@@ -964,6 +964,19 @@ class WalletManager: ObservableObject {
 
     // MARK: - Hardware tx snapshot
 
+    /// Makes a hardware snapshot folder and keeps it out of device backups,
+    /// as MoneroKit does with its wallet folder: the files hold a wallet's
+    /// balance and transactions. The flag is on the folder, so the atomic
+    /// writes that replace the files inside do not drop it. Best effort: a
+    /// snapshot must still save when the flag cannot be set.
+    nonisolated static func prepareSnapshotFolder(_ folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var folder = folder
+        try? folder.setResourceValues(values)
+    }
+
     private func hardwareTxSnapshotURL(for walletId: UUID) -> URL? {
         let fm = FileManager.default
         guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
@@ -975,7 +988,7 @@ class WalletManager: ObservableObject {
 
     private func saveHardwareTxSnapshot(_ txs: [MoneroTransaction], walletId: UUID) {
         guard let url = hardwareTxSnapshotURL(for: walletId) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        Self.prepareSnapshotFolder(url.deletingLastPathComponent())
         let codable = txs.map { MoneroTransactionSnapshot(from: $0) }
         if let data = try? JSONEncoder().encode(codable) {
             try? data.write(to: url, options: .atomic)
@@ -1158,7 +1171,7 @@ class WalletManager: ObservableObject {
         viewUnlockedBaseline: Decimal
     ) {
         guard let url = hardwareBalanceSnapshotURL(for: walletId) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        Self.prepareSnapshotFolder(url.deletingLastPathComponent())
         let snap = HardwareBalanceSnapshot(
             balance: balance,
             unlocked: unlocked,

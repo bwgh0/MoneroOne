@@ -429,6 +429,29 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertEqual(data.recentTransactions.map(\.id), ["t1"])
     }
 
+    // MARK: - S2 Hardware snapshots out of backups
+
+    func testHardwareSnapshotFoldersAreExcludedFromBackup() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("S2-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["HardwareTxSnapshots", "HardwareBalanceSnapshots"] {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            WalletManager.prepareSnapshotFolder(folder)
+            // A second save (the folder is there) keeps it excluded.
+            WalletManager.prepareSnapshotFolder(folder)
+            let values = try folder.resourceValues(forKeys: [.isExcludedFromBackupKey, .isDirectoryKey])
+            XCTAssertEqual(values.isDirectory, true, name)
+            XCTAssertEqual(values.isExcludedFromBackup, true, name)
+            // A file written into it the way the snapshots are.
+            try Data("[]".utf8).write(to: folder.appendingPathComponent("w.json"), options: .atomic)
+            XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true, name)
+        }
+        let source = try String(contentsOf: Self.appSource("Core/Wallet/WalletManager.swift"), encoding: .utf8)
+        XCTAssertEqual(source.components(separatedBy: "Self.prepareSnapshotFolder(url.deletingLastPathComponent())").count - 1, 2,
+                       "Both snapshot saves use it")
+    }
+
     // MARK: - Helpers
 
     private func waitFor(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5) async throws {

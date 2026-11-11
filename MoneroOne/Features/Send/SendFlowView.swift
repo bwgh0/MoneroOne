@@ -65,7 +65,10 @@ struct SendFlowView: View {
     @StateObject private var approvalGate = PINApprovalGate()
     /// Re-authenticate before broadcasting. On by default: every unlocked
     /// session is otherwise a standing authorization to drain the wallet.
-    @AppStorage("requireAuthForSend") private var requireAuthForSend = true
+    /// Read from the Keychain at each send; anything but "off" means on.
+    private var requireAuthForSend: Bool {
+        KeychainStorage().confirmSendsIsOn
+    }
 
     /// A pure view-only wallet (no spend key anywhere) can never sign.
     /// Hardware wallets *can* sign, just through a device session, so

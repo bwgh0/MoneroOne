@@ -271,6 +271,146 @@ class KeychainStorage {
         return Double(str) ?? 0
     }
 
+    // MARK: - Confirm Sends (Keychain-backed)
+
+    // Confirm Sends (Face ID or the app PIN before each send) lives in the
+    // Keychain. Whoever can write the app's files can change UserDefaults,
+    // but not this item. Only the exact "off" value turns it off: no item,
+    // a Keychain that does not answer, or any other value reads as on.
+    private let settingsService = "one.monero.MoneroOne.settings"
+    private let confirmSendsAccount = "one.monero.MoneroOne.requireAuthForSend"
+    private static let confirmSendsOn = "on"
+    private static let confirmSendsOff = "off"
+    /// 1.1.0 kept Confirm Sends in UserDefaults under this key.
+    static let legacyConfirmSendsKey = "requireAuthForSend"
+    /// UserDefaults: this install moved the setting into the Keychain.
+    /// UserDefaults goes with the app, the Keychain item stays.
+    static let confirmSendsMovedKey = "confirmSendsInKeychain"
+
+    /// What the Confirm Sends item holds.
+    enum ConfirmSendsItem: Equatable {
+        case on
+        case off
+        /// No item: a new install, or a 1.1.0 user before the move.
+        case missing
+        /// The Keychain did not answer (it stays locked after a restart
+        /// until the first unlock), or the value is not one of ours.
+        case unreadable
+    }
+
+    #if DEBUG
+    /// Tests: the status a read of the Confirm Sends item gets, for
+    /// example errSecInteractionNotAllowed for a locked Keychain.
+    nonisolated(unsafe) static var confirmSendsReadStatusForTesting: OSStatus?
+
+    /// Tests: stores any value, as a damaged item would hold.
+    func setConfirmSendsRawForTesting(_ value: String) {
+        _ = writeConfirmSends(value)
+    }
+
+    /// Tests: removes the item, as on a phone that never had it.
+    func deleteConfirmSendsForTesting() {
+        SecItemDelete(confirmSendsQuery() as CFDictionary)
+    }
+    #endif
+
+    func readConfirmSends() -> ConfirmSendsItem {
+        var query = confirmSendsQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        var status = SecItemCopyMatching(query as CFDictionary, &result)
+        #if DEBUG
+        if let forced = Self.confirmSendsReadStatusForTesting { status = forced }
+        #endif
+        switch status {
+        case errSecSuccess:
+            switch (result as? Data).flatMap({ String(data: $0, encoding: .utf8) }) {
+            case Self.confirmSendsOn: return .on
+            case Self.confirmSendsOff: return .off
+            default: return .unreadable
+            }
+        case errSecItemNotFound:
+            return .missing
+        default:
+            return .unreadable
+        }
+    }
+
+    /// True unless the item says off: the fail-safe answer.
+    var confirmSendsIsOn: Bool {
+        readConfirmSends() != .off
+    }
+
+    /// Stores Confirm Sends. True when the setting now reads as `isOn`.
+    /// A failed write to on removes the item (no item reads as on), so
+    /// only a failed write to off leaves the setting as it was: on.
+    @discardableResult
+    func setConfirmSends(_ isOn: Bool) -> Bool {
+        if writeConfirmSends(isOn ? Self.confirmSendsOn : Self.confirmSendsOff) {
+            return true
+        }
+        guard isOn else { return false }
+        SecItemDelete(confirmSendsQuery() as CFDictionary)
+        return confirmSendsIsOn
+    }
+
+    /// Once per install, at launch: moves the 1.1.0 value out of
+    /// UserDefaults.
+    ///
+    /// - No item: the 1.1.0 value goes into the Keychain (on when there is
+    ///   none). The old key is removed after the write.
+    /// - An item this install did not write: iOS keeps Keychain items when
+    ///   the app is deleted, so it comes from an earlier install. A new
+    ///   install starts with Confirm Sends on, as it did in 1.1.0.
+    /// - An item this install wrote: UserDefaults has no say any more (a
+    ///   file writer could add the old key again).
+    /// - A Keychain that does not answer: nothing changes until the next
+    ///   launch, and Confirm Sends reads as on until then.
+    func migrateConfirmSendsIfNeeded(defaults: UserDefaults = .standard) {
+        let item = readConfirmSends()
+        guard item != .unreadable else { return }
+        let legacy = Self.legacyConfirmSendsKey
+        if item == .missing {
+            let wasOff = defaults.object(forKey: legacy) != nil && !defaults.bool(forKey: legacy)
+            guard writeConfirmSends(wasOff ? Self.confirmSendsOff : Self.confirmSendsOn) else { return }
+        } else if !defaults.bool(forKey: Self.confirmSendsMovedKey) {
+            guard setConfirmSends(true) else { return }
+        }
+        defaults.set(true, forKey: Self.confirmSendsMovedKey)
+        defaults.removeObject(forKey: legacy)
+    }
+
+    private func confirmSendsQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: settingsService,
+            kSecAttrAccount as String: confirmSendsAccount,
+        ]
+    }
+
+    /// Replaces the value in place, or adds the item when there is none.
+    private func writeConfirmSends(_ value: String) -> Bool {
+        #if DEBUG
+        if Self.failWriteForTesting?(confirmSendsAccount) == true { return false }
+        #endif
+        guard let data = value.data(using: .utf8) else { return false }
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        switch SecItemUpdate(confirmSendsQuery() as CFDictionary, attributes as CFDictionary) {
+        case errSecSuccess:
+            return true
+        case errSecItemNotFound:
+            var add = confirmSendsQuery()
+            add.merge(attributes) { _, new in new }
+            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        default:
+            return false
+        }
+    }
+
     // MARK: - Seed Storage
 
     func hasSeed() -> Bool {

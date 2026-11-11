@@ -5,7 +5,8 @@ struct SecurityView: View {
     @EnvironmentObject var walletManager: WalletManager
     @AppStorage("autoLockMinutes") private var autoLockMinutes = 5
     @AppStorage("preferredPINLength") private var preferredPINLength = 6
-    @AppStorage("requireAuthForSend") private var requireAuthForSend = true
+    /// Confirm Sends, as the Keychain holds it (read on appear).
+    @State private var requireAuthForSend = true
     @State private var biometricsAvailable = false
     @State private var biometricType: LABiometryType = .none
     @State private var useBiometrics = false
@@ -75,6 +76,7 @@ struct SecurityView: View {
         .onAppear {
             checkBiometrics()
             useBiometrics = walletManager.hasBiometricPinStored
+            requireAuthForSend = KeychainStorage().confirmSendsIsOn
         }
         .sheet(isPresented: $showPINPrompt, onDismiss: {
             if !walletManager.hasBiometricPinStored {
@@ -108,13 +110,15 @@ struct SecurityView: View {
             get: { requireAuthForSend },
             set: { isOn in
                 guard !isOn else {
-                    requireAuthForSend = true
+                    KeychainStorage().setConfirmSends(true)
+                    requireAuthForSend = KeychainStorage().confirmSendsIsOn
                     return
                 }
                 Task {
-                    if await approvalGate.approve(reason: String(localized: "Confirm Sends"), walletManager: walletManager) {
-                        requireAuthForSend = false
+                    _ = await ConfirmSendsSetting.turnOff {
+                        await approvalGate.approve(reason: String(localized: "Confirm Sends"), walletManager: walletManager)
                     }
+                    requireAuthForSend = KeychainStorage().confirmSendsIsOn
                 }
             }
         )
@@ -181,6 +185,17 @@ struct SecurityView: View {
             pinError = String(localized: "Invalid PIN")
             pinForBiometrics = ""
         }
+    }
+}
+
+/// Confirm Sends, kept in the Keychain (`KeychainStorage.setConfirmSends`).
+enum ConfirmSendsSetting {
+    /// Turning it off needs Face ID or the app PIN first. True when it is
+    /// off now; a refused approval or a failed write leaves it on.
+    @MainActor
+    static func turnOff(keychain: KeychainStorage = KeychainStorage(), approve: () async -> Bool) async -> Bool {
+        guard await approve() else { return false }
+        return keychain.setConfirmSends(false)
     }
 }
 

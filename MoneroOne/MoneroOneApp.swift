@@ -68,6 +68,8 @@ struct MoneroOneApp: App {
         // Migrate keychain items (fast no-op after first run — uses UserDefaults flags)
         KeychainStorage().migrateKeychainAccessibilityIfNeeded()
         KeychainStorage().migrateRateLimitIfNeeded()
+        // Confirm Sends moves from UserDefaults into the Keychain, once.
+        KeychainStorage().migrateConfirmSendsIfNeeded()
 
         // Move node logins out of plain-text UserDefaults into the Keychain,
         // before any wallet starts. Quick no-ops once nothing is left to move.

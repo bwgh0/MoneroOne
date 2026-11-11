@@ -305,14 +305,17 @@ struct SendFlowView: View {
         let outcome = walletManager.lastHardwareSessionOutcome
         walletManager.pendingBroadcastStep = nil
         // Before the refresh, so the new row shows with its name.
-        if case .sentTransaction(let txId) = outcome, !isLinkMode {
+        if case .sentTransaction(let txId, _) = outcome, !isLinkMode {
             recordWalletSend(txid: txId)
         }
         Task {
             await walletManager.refresh()
             await MainActor.run {
                 switch outcome {
-                case .sentTransaction(let txId):
+                case .sentTransaction(let txId, let paid):
+                    // After Send All, Sent shows what the transaction paid,
+                    // as a software wallet's send does, not the balance.
+                    sentAmount = paid
                     if isLinkMode, let linkRecordId {
                         PaymentLinkFunder.markFunded(id: linkRecordId, txid: txId)
                     }

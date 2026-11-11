@@ -178,7 +178,10 @@ class WalletManager: ObservableObject {
     /// rejections (insufficient funds, etc.). Cleared at session
     /// start so a fresh run isn't biased by the prior outcome.
     enum HardwareSessionOutcome: Equatable {
-        case sentTransaction(txId: String)
+        /// `amount`: what the transaction paid the recipient, in XMR (the
+        /// signed transaction's amount, without the fee). Sent shows it after
+        /// Send All, where the amount field held the balance.
+        case sentTransaction(txId: String, amount: Decimal? = nil)
         case syncedOnly
         /// The error the sheet showed. `mayHaveSent`: the failure came at
         /// the send, so the transaction may have reached the network.
@@ -260,6 +263,9 @@ class WalletManager: ObservableObject {
         return step.didBroadcast
     }
     @Published private(set) var lastHardwareSessionOutcome: HardwareSessionOutcome?
+    /// The amount of the transaction the running hardware session signed,
+    /// for `HardwareSessionOutcome.sentTransaction`.
+    private var hardwareSentAmount: Decimal?
 
     /// A hardware session runs, from its start until the view wallet is
     /// back. The state can read idle meanwhile (Cancel resets it), so this
@@ -694,6 +700,7 @@ class WalletManager: ObservableObject {
             return
         }
         var sentTxId: String?
+        hardwareSentAmount = nil
         switch send {
         case .none: break
         case .single(let to, let amount, let memo):
@@ -788,7 +795,7 @@ class WalletManager: ObservableObject {
         scheduleWarmConnectionDisconnect()
 
         if let txId = sentTxId {
-            lastHardwareSessionOutcome = .sentTransaction(txId: txId)
+            lastHardwareSessionOutcome = .sentTransaction(txId: txId, amount: hardwareSentAmount)
             onSent?(txId)
             hardwareSessionState = .complete(message: String(localized: "Transaction broadcast."))
         } else {
@@ -947,6 +954,7 @@ class WalletManager: ObservableObject {
             // Cancel while the Trezor signed: nothing goes out.
             if self?.hardwareSessionCancelled == true { throw CancellationError() }
             try await linkStep?(prepared)
+            self?.hardwareSentAmount = SendReviewFee.xmr(prepared.amount)
             self?.hardwareSessionState = .broadcasting
         }
     }

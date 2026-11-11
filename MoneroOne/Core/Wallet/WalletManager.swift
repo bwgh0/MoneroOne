@@ -1771,10 +1771,31 @@ class WalletManager: ObservableObject {
         }
     }
 
+    /// True when `words` are a whole new seed of `type`: 16 Polyseed words
+    /// or 24 BIP39 words (what `generateNewWallet` makes for each type),
+    /// every word on the list and the checksum right. Create shows and saves
+    /// only such words: an empty or broken list would make a wallet that
+    /// other phones share (PBKDF2 of "") or that no paper can restore.
+    nonisolated static func isUsableNewSeed(_ words: [String], type: SeedType) -> Bool {
+        let format: SeedFormat = type == .polyseed ? .polyseed : .bip39
+        guard words.count == format.wordCount,
+              case .valid(let phrase) = SeedPhraseValidator.validate(words, format: format) else { return false }
+        return phrase.words == words
+    }
+
     /// `mnemonic` opens the wallet. `displayMnemonic`: for a wallet with a
     /// passphrase, the words the user wrote down (`mnemonic` is then the
     /// passphrase seed from `SeedPassphraseDerivation.create`).
     func addWallet(name: String, emoji: String = "\u{1F4B0}", mnemonic: [String], pin: String, restoreHeight: UInt64? = nil, displayMnemonic: [String]? = nil) throws {
+        // No words, or a blank word, never make a wallet (the kit refuses
+        // them too).
+        guard !mnemonic.isEmpty, !mnemonic.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            throw WalletError.invalidMnemonic
+        }
+        if let displayMnemonic,
+           displayMnemonic.isEmpty || displayMnemonic.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            throw WalletError.invalidMnemonic
+        }
         let seedPhrase = mnemonic.joined(separator: " ")
 
         // Dedupe on the on-disk wallet ID (SHA-256 of seed+network) rather

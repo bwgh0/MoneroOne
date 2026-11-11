@@ -178,6 +178,13 @@ struct CreateWalletView: View {
     /// `SeedPassphraseDerivation.create` gives and the wallet is its seed.
     private func makeSeed() -> Bool {
         let words = walletManager.generateNewWallet(type: selectedSeedType)
+        // A failed generation gives no words or bad ones: show the error,
+        // never an empty grid or a wallet made from it.
+        guard WalletManager.isUsableNewSeed(words, type: selectedSeedType) else {
+            errorMessage = nil
+            showErrorAlert = true
+            return false
+        }
         guard usePassphrase else {
             mnemonic = words
             walletMnemonic = nil

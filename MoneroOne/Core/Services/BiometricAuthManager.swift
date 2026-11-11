@@ -153,7 +153,12 @@ class BiometricAuthManager: ObservableObject {
     /// PIN, not Face ID.
     static func approveWithBiometrics(reason: String, enrolledAtUnlock: Data?) async -> BiometricApproval {
         let context = LAContext()
-        context.localizedFallbackTitle = String(localized: "Use PIN")
+        // The Face ID alert after a failed scan shows "Try Face ID Again"
+        // and its cancel button, but on iOS 27 no fallback button. So the
+        // cancel button is "Use PIN" (as on Unlock), and the fallback
+        // button stays hidden. Cancel on the PIN sheet stops the approval.
+        context.localizedCancelTitle = String(localized: "Use PIN")
+        context.localizedFallbackTitle = ""
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
             return .usePIN
@@ -171,11 +176,12 @@ class BiometricAuthManager: ObservableObject {
         }
     }
 
-    /// Cancel stops the approval. Every other Face ID error (Use PIN, no
-    /// match, locked out, not set up) asks for the app PIN.
+    /// The app or the system closing the prompt stops the approval. Every
+    /// other Face ID error (the "Use PIN" button, no match, locked out, not
+    /// set up) asks for the app PIN.
     nonisolated static func approval(after error: Error) -> BiometricApproval {
         switch (error as? LAError)?.code {
-        case .userCancel, .systemCancel, .appCancel:
+        case .systemCancel, .appCancel:
             return .cancelled
         default:
             return .usePIN

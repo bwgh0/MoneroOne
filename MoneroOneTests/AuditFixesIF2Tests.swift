@@ -37,12 +37,13 @@ final class AuditFixesIF2Tests: XCTestCase {
         XCTAssertFalse(AutoLockSetting.isLonger(5, than: 5))
     }
 
-    func testOnlyCancelStopsTheApprovalEveryOtherFaceIDErrorAsksForThePIN() {
-        let pinCodes: [LAError.Code] = [.userFallback, .biometryLockout, .biometryNotEnrolled, .biometryNotAvailable, .authenticationFailed, .passcodeNotSet, .invalidContext, .notInteractive]
+    func testOnlyASystemCancelStopsTheApprovalEveryOtherFaceIDErrorAsksForThePIN() {
+        // userCancel is the alert's "Use PIN" button.
+        let pinCodes: [LAError.Code] = [.userCancel, .userFallback, .biometryLockout, .biometryNotEnrolled, .biometryNotAvailable, .authenticationFailed, .passcodeNotSet, .invalidContext, .notInteractive]
         for code in pinCodes {
             XCTAssertEqual(BiometricAuthManager.approval(after: LAError(code)), .usePIN, "\(code.rawValue)")
         }
-        for code in [LAError.Code.userCancel, .systemCancel, .appCancel] {
+        for code in [LAError.Code.systemCancel, .appCancel] {
             XCTAssertEqual(BiometricAuthManager.approval(after: LAError(code)), .cancelled, "\(code.rawValue)")
         }
         XCTAssertEqual(BiometricAuthManager.approval(after: NSError(domain: "other", code: 1)), .usePIN)

@@ -561,10 +561,12 @@ struct RestoreWalletView: View {
 
         Task {
             do {
-                let success = try await context.evaluatePolicy(
-                    .deviceOwnerAuthenticationWithBiometrics,
-                    localizedReason: String(localized: "Verify \(biometricName) to enable quick unlock", comment: "Face ID or Touch ID")
-                )
+                let success = try await BiometricPrompt.around {
+                    try await context.evaluatePolicy(
+                        .deviceOwnerAuthenticationWithBiometrics,
+                        localizedReason: String(localized: "Verify \(biometricName) to enable quick unlock", comment: "Face ID or Touch ID")
+                    )
+                }
                 await MainActor.run {
                     if success {
                         enableBiometrics = true

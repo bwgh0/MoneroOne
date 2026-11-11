@@ -1,6 +1,53 @@
 import Foundation
 import LocalAuthentication
 
+/// Face ID's own prompt makes the scene inactive. While it is up, the app
+/// switcher cover stays off, so the screen behind the prompt shows as it
+/// is. The scene goes active again after the prompt closes: the flag stays
+/// until then, for at most 1 s.
+@MainActor
+enum BiometricPrompt {
+    private(set) static var isUp = false
+    private static var endTask: Task<Void, Never>?
+
+    /// Runs `body`, which shows a Face ID prompt.
+    static func around<T>(_ body: () async throws -> T) async rethrows -> T {
+        begin()
+        defer { end() }
+        return try await body()
+    }
+
+    /// For a Keychain read that shows the prompt (it blocks until done).
+    static func around<T>(_ body: () throws -> T) rethrows -> T {
+        begin()
+        defer { end() }
+        return try body()
+    }
+
+    /// The scene is active again: the prompt is closed.
+    static func sceneBecameActive() {
+        guard let endTask else { return }
+        endTask.cancel()
+        self.endTask = nil
+        isUp = false
+    }
+
+    private static func begin() {
+        endTask?.cancel()
+        endTask = nil
+        isUp = true
+    }
+
+    private static func end() {
+        endTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            isUp = false
+            endTask = nil
+        }
+    }
+}
+
 @MainActor
 class BiometricAuthManager: ObservableObject {
     @Published var biometricType: BiometricType = .none
@@ -115,7 +162,9 @@ class BiometricAuthManager: ObservableObject {
             return .usePIN
         }
         do {
-            let ok = try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            let ok = try await BiometricPrompt.around {
+                try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            }
             return ok ? .approved : .usePIN
         } catch {
             return approval(after: error)
@@ -140,10 +189,12 @@ class BiometricAuthManager: ObservableObject {
         context.localizedCancelTitle = String(localized: "Use PIN")
 
         do {
-            let success = try await context.evaluatePolicy(
-                .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: reason
-            )
+            let success = try await BiometricPrompt.around {
+                try await context.evaluatePolicy(
+                    .deviceOwnerAuthenticationWithBiometrics,
+                    localizedReason: reason
+                )
+            }
             return success
         } catch {
             return false

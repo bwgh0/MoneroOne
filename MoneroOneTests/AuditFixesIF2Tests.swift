@@ -1,4 +1,5 @@
 import LocalAuthentication
+import SwiftUI
 import XCTest
 @testable import MoneroOne
 
@@ -450,6 +451,61 @@ final class AuditFixesIF2Tests: XCTestCase {
         let source = try String(contentsOf: Self.appSource("Core/Wallet/WalletManager.swift"), encoding: .utf8)
         XCTAssertEqual(source.components(separatedBy: "Self.prepareSnapshotFolder(url.deletingLastPathComponent())").count - 1, 2,
                        "Both snapshot saves use it")
+    }
+
+    // MARK: - I4a App switcher cover
+
+    func testTheCoverShowsWheneverTheSceneIsNotActive() {
+        XCTAssertTrue(AppSwitcherCover.covers(.inactive, biometricPromptUp: false))
+        XCTAssertTrue(AppSwitcherCover.covers(.background, biometricPromptUp: false))
+        XCTAssertTrue(AppSwitcherCover.covers(.background, biometricPromptUp: true), "The app switcher during Face ID")
+        XCTAssertFalse(AppSwitcherCover.covers(.inactive, biometricPromptUp: true), "Face ID's own prompt")
+        XCTAssertFalse(AppSwitcherCover.covers(.active, biometricPromptUp: false))
+    }
+
+    func testTheCoverIsAWindowAboveEverySheet() throws {
+        defer { AppSwitcherCover.hide() }
+        AppSwitcherCover.show(style: .dark)
+        XCTAssertTrue(AppSwitcherCover.isShown)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let cover = try XCTUnwrap(scene.windows.first { $0.windowLevel > .alert && !$0.isHidden })
+        XCTAssertNil(cover.rootViewController, "It must not set the orientation")
+        XCTAssertEqual(cover.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(cover.backgroundColor, .systemBackground, "The launch screen's color")
+        XCTAssertTrue(cover.subviews.isEmpty, "Nothing of the app shows on it")
+
+        AppSwitcherCover.show(style: .light)
+        XCTAssertEqual(scene.windows.filter { $0.windowLevel > .alert && !$0.isHidden }.count, 1, "One cover per scene")
+        AppSwitcherCover.hide()
+        XCTAssertFalse(AppSwitcherCover.isShown)
+    }
+
+    func testTheFaceIDFlagStaysUpUntilTheSceneIsActiveAgain() async {
+        BiometricPrompt.sceneBecameActive()
+        let during = BiometricPrompt.around { BiometricPrompt.isUp }
+        XCTAssertTrue(during)
+        XCTAssertTrue(BiometricPrompt.isUp, "The inactive phase comes after the prompt returns")
+        BiometricPrompt.sceneBecameActive()
+        XCTAssertFalse(BiometricPrompt.isUp)
+
+        _ = await BiometricPrompt.around { () async -> Bool in true }
+        XCTAssertTrue(BiometricPrompt.isUp)
+        try? await Task.sleep(nanoseconds: 1_300_000_000)
+        XCTAssertFalse(BiometricPrompt.isUp, "At most 1 s when the scene never left active")
+    }
+
+    func testEveryFaceIDPromptRaisesTheFlag() throws {
+        let files = ["Core/Services/BiometricAuthManager.swift", "Features/Onboarding/CreateWalletView.swift",
+                     "Features/Onboarding/RestoreWalletView.swift"]
+        for file in files {
+            let source = try String(contentsOf: Self.appSource(file), encoding: .utf8)
+            let prompts = source.components(separatedBy: "context.evaluatePolicy(").count - 1
+            let wrapped = source.components(separatedBy: "BiometricPrompt.around {").count - 1
+            XCTAssertGreaterThan(prompts, 0, file)
+            XCTAssertEqual(prompts, wrapped, file)
+        }
+        let manager = try String(contentsOf: Self.appSource("Core/Wallet/WalletManager.swift"), encoding: .utf8)
+        XCTAssertTrue(manager.contains("BiometricPrompt.around({ keychain.getPinWithBiometrics() })"))
     }
 
     // MARK: - Helpers

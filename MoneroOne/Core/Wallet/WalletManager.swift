@@ -4144,7 +4144,7 @@ class WalletManager: ObservableObject {
 
     /// Unlock using biometrics - retrieves PIN via Face ID/Touch ID
     func unlockWithBiometrics() async throws {
-        guard let pin = keychain.getPinWithBiometrics() else {
+        guard let pin = BiometricPrompt.around({ keychain.getPinWithBiometrics() }) else {
             throw WalletError.biometricFailed
         }
         try await unlock(pin: pin)

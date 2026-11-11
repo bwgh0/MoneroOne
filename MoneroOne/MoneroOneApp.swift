@@ -169,6 +169,15 @@ struct MoneroOneApp: App {
 
     private func handleScenePhaseChange(newPhase: ScenePhase) {
         guard !isBalanceHistoryFixture else { return }
+        // The app switcher picture shows the cover, not a seed or a balance.
+        if newPhase == .active {
+            BiometricPrompt.sceneBecameActive()
+        }
+        if AppSwitcherCover.covers(newPhase, biometricPromptUp: BiometricPrompt.isUp) {
+            AppSwitcherCover.show(style: UIUserInterfaceStyle(colorScheme))
+        } else if newPhase == .active {
+            AppSwitcherCover.hide()
+        }
         // Add-wallet sheet is a long-running user flow (typing a seed, pasting
         // an address + view key from a password manager). Locking mid-flow
         // unmounts MainTabView and destroys the sheet + any partially-entered
@@ -432,3 +441,61 @@ private final class BalanceHistoryFixturePrices: PriceService {
     override func fetchChartData(range: String = "7D", force: Bool = false) async {}
 }
 #endif
+
+/// A plain window in the launch screen's color over the whole app, sheets
+/// included, while the scene is not active. iOS takes the app switcher
+/// picture then, so the picture shows no seed and no balance.
+@MainActor
+enum AppSwitcherCover {
+    private static var windows: [ObjectIdentifier: UIWindow] = [:]
+
+    /// Inactive (the app switcher, Control Center) and background cover
+    /// the app. Face ID's own prompt also makes the scene inactive: the
+    /// app stays in view behind it.
+    static func covers(_ phase: ScenePhase, biometricPromptUp: Bool) -> Bool {
+        switch phase {
+        case .background: return true
+        case .inactive: return !biometricPromptUp
+        case .active: return false
+        @unknown default: return true
+        }
+    }
+
+    static var isShown: Bool {
+        windows.values.contains { !$0.isHidden }
+    }
+
+    /// `style` is the app's Appearance setting, so the cover has the
+    /// color the app shows.
+    static func show(style: UIUserInterfaceStyle) {
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            let id = ObjectIdentifier(scene)
+            let window = windows[id] ?? UIWindow(windowScene: scene)
+            // Above every sheet and alert. No root view controller, so
+            // it never sets the screen's orientation.
+            window.windowLevel = .alert + 1
+            window.backgroundColor = .systemBackground
+            window.overrideUserInterfaceStyle = style
+            window.accessibilityViewIsModal = true
+            window.isHidden = false
+            windows[id] = window
+        }
+    }
+
+    static func hide() {
+        for window in windows.values {
+            window.isHidden = true
+        }
+        windows.removeAll()
+    }
+}
+
+private extension UIUserInterfaceStyle {
+    init(_ scheme: ColorScheme?) {
+        switch scheme {
+        case .dark: self = .dark
+        case .light: self = .light
+        default: self = .unspecified
+        }
+    }
+}

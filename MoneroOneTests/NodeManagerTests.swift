@@ -989,6 +989,14 @@ private final class SpyWallet: MoneroWallet {
     override func pauseSyncAsync() async {
         log("paused")
     }
+
+    override func startSync() {
+        log("startSync")
+    }
+
+    override func refresh() {
+        log("refresh")
+    }
 }
 
 /// The order of the steps a test watches.
@@ -1359,6 +1367,145 @@ final class NodeChangeRestartTests: XCTestCase {
 
         XCTAssertEqual(manager.selectedNode.url, moneroOne)
         XCTAssertEqual(sent, [], "Nothing is sent while the best node is selected or auto-select is off")
+    }
+
+    // MARK: N8: a retry on an onion node closes its tor circuits first
+
+    private let usOnion = "5tvl5acn3sm7id4gzc4mj6n7lrwlyrhssr2r57zkxk6eugxwix4ze4qd.onion"
+
+    /// A manager whose wallet failed to sync, on `node` with Tor on or off.
+    /// `events` gets each close, then the retry's restart of the wallet.
+    private func failedManager(node: String, tor: Bool, events: EventLog) async -> WalletManager {
+        let info = wallet(.viewOnly)
+        let (manager, spy) = await managerRunning(info, keys: .viewKeys(walletId: info.id, pin: pin))
+        spy.log = events.add
+        manager.closeOnionCircuits = { onion, _ in events.add("close \(onion)"); return [] }
+        UserDefaults.standard.set(node, forKey: "selectedNodeURL")
+        UserDefaults.standard.set(tor, forKey: "torEnabled")
+        manager.syncState = .error("Connection timed out. Try again or switch nodes.")
+        return manager
+    }
+
+    func testRetryOnAnOnionNodeClosesItsCircuitsBeforeTheRestart() async {
+        let events = EventLog()
+        let manager = await failedManager(node: "http://\(usOnion.uppercased()):18089", tor: true, events: events)
+        await manager.refresh()
+        // The kit restarts a failed wallet at its refresh.
+        XCTAssertEqual(events.items, ["close \(usOnion)", "startSync", "refresh"])
+    }
+
+    func testRetryKeepsTheCircuitsOfAClearnetNodeAndWithTorOff() async {
+        for (node, tor) in [("https://node.monero.one:443", true), ("http://\(usOnion):18089", false)] {
+            let events = EventLog()
+            let manager = await failedManager(node: node, tor: tor, events: events)
+            await manager.refresh()
+            XCTAssertEqual(events.items, ["startSync", "refresh"], "\(node), Tor \(tor)")
+        }
+    }
+
+    func testARefreshWithoutAnErrorClosesNoCircuit() async {
+        let events = EventLog()
+        let manager = await failedManager(node: "http://\(usOnion):18089", tor: true, events: events)
+        manager.syncState = .synced
+        await manager.refresh()
+        XCTAssertEqual(events.items, ["startSync", "refresh"])
+    }
+
+    /// Tor's joined circuits to the onion, as the retries see and close them.
+    @MainActor private final class OnionCircuits {
+        var joined: [String] = []
+        private(set) var closed: [String] = []
+        private(set) var asked: [Set<String>?] = []
+
+        func close(_ onion: String, only: Set<String>?) -> [String]? {
+            asked.append(only)
+            let seen = joined
+            let gone = seen.filter { only?.contains($0) ?? true }
+            closed += gone
+            joined.removeAll { gone.contains($0) }
+            return seen
+        }
+    }
+
+    private func onionRetries(_ circuits: OnionCircuits) async -> WalletManager {
+        let manager = await failedManager(node: "http://\(usOnion):18089", tor: true, events: EventLog())
+        manager.closeOnionCircuits = { circuits.close($0, only: $1) }
+        return manager
+    }
+
+    func testTheFirstRetryClosesAllTheJoinedCircuits() async {
+        let circuits = OnionCircuits()
+        let manager = await onionRetries(circuits)
+        circuits.joined = ["9", "12"]
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked, [nil])
+        XCTAssertEqual(circuits.closed, ["9", "12"])
+    }
+
+    func testALaterRetryKeepsACircuitThatJoinedSinceThePreviousRetry() async {
+        let circuits = OnionCircuits()
+        let manager = await onionRetries(circuits)
+        circuits.joined = ["9"]
+        await manager.refresh()
+        // FX1: a slow new rendezvous joins just before the next try times out.
+        circuits.joined = ["25"]
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked, [nil, ["9"]])
+        XCTAssertEqual(circuits.closed, ["9"], "Circuit 25 had one try only")
+        XCTAssertEqual(circuits.joined, ["25"])
+    }
+
+    func testALaterRetryClosesACircuitSeenAtThePreviousRetry() async {
+        let circuits = OnionCircuits()
+        let manager = await onionRetries(circuits)
+        await manager.refresh()
+        circuits.joined = ["25"]
+        await manager.refresh()
+        circuits.joined = ["25", "31"]
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked, [nil, [], ["25"]])
+        XCTAssertEqual(circuits.closed, ["25"], "25 failed two tries; 31 joined since the previous retry")
+        XCTAssertEqual(circuits.joined, ["31"])
+    }
+
+    func testASuccessEndsTheRowOfRetries() async {
+        let circuits = OnionCircuits()
+        let manager = await onionRetries(circuits)
+        manager.walletHeight = 3_500_000
+        circuits.joined = ["9"]
+        await manager.refresh()
+        circuits.joined = ["25"]
+
+        // Synced.
+        manager.syncState = .synced
+        manager.syncState = .error("Connection timed out. Try again or switch nodes.")
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked.last, .some(nil), "After Synced the next retry is a first retry")
+        XCTAssertEqual(circuits.closed, ["9", "25"])
+
+        // The wallet height moves while the node answers. The height that a
+        // restarted wallet loads from its cache is no move.
+        circuits.joined = ["40"]
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked.last, .some(["25"]))
+        manager.walletHeight = 0
+        manager.walletHeight = 3_500_000
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked.last, .some(["40"]), "Still in a row")
+        circuits.joined = ["41"]
+        manager.daemonHeight = 3_500_100
+        manager.walletHeight = 3_500_001
+        await manager.refresh()
+        XCTAssertEqual(circuits.asked.last, .some(nil), "After the height moved the next retry is a first retry")
+        XCTAssertEqual(circuits.closed, ["9", "25", "40", "41"])
+    }
+
+    func testOnionHostNeedsTorAndAnOnionNode() {
+        XCTAssertEqual(WalletManager.builtInTorOnionHost(nodeURL: "http://user:pass@\(usOnion):18089", torEnabled: true), usOnion)
+        XCTAssertNil(WalletManager.builtInTorOnionHost(nodeURL: "http://\(usOnion):18089", torEnabled: false))
+        XCTAssertNil(WalletManager.builtInTorOnionHost(nodeURL: "https://node.monero.one:443", torEnabled: true))
+        XCTAssertNil(WalletManager.builtInTorOnionHost(nodeURL: "https://onion.example.com:443", torEnabled: true))
+        XCTAssertNil(WalletManager.builtInTorOnionHost(nodeURL: nil, torEnabled: true))
     }
 }
 

@@ -68,7 +68,7 @@ class WalletManager: ObservableObject {
     @Published var unlockedBalance: Decimal = 0
     @Published var address: String = ""
     @Published var primaryAddress: String = ""
-    @Published var syncState: SyncState = .idle
+    @Published var syncState: SyncState = .idle { didSet { endOnionRetriesAfterSuccess() } }
     @Published var transactions: [MoneroTransaction] = []
     @Published var subaddresses: [MoneroKit.SubAddress] = []
     @Published var userCreatedSubaddressIndices: Set<Int> = []
@@ -1378,7 +1378,7 @@ class WalletManager: ObservableObject {
     // Connection progress tracking
     @Published var connectionStage: ConnectionStage = .noNetwork
     @Published var daemonHeight: UInt64 = 0
-    @Published var walletHeight: UInt64 = 0
+    @Published var walletHeight: UInt64 = 0 { didSet { endOnionRetriesAfterSuccess() } }
     @Published var restoreHeight: UInt64 = 0
     @Published var connectionElapsedSeconds: Int = 0
     private var nodeReachable: Bool? = nil  // nil = not tested, true/false = result
@@ -3739,6 +3739,9 @@ class WalletManager: ObservableObject {
             updateConnectionStage()
         }
 
+        // A retry on the same tor goes to the same stuck onion circuit (N8).
+        if case .error = syncState { await closeOnionCircuitsBeforeRetry() }
+
         // If wallet2 is in an error state, a simple refresh won't recover —
         // the C++ connection is dead. Do a full restart instead.
         if case .error = syncState, case .seed = activeWallet?.source, restartActiveWallet() {
@@ -3754,6 +3757,51 @@ class WalletManager: ObservableObject {
         moneroWallet?.refresh()
         // Note: Live Activity is updated by TrustedLocationSyncManager.handleSyncStateChange()
         // when sync state transitions to .synced - no need to call markSynced() here
+    }
+
+    /// Closes built-in Tor's joined circuits to an onion node, all of them
+    /// or only those in the set, and gives the ids of the joined circuits
+    /// (`BuiltInTor.closeJoinedOnionCircuits`). Tests replace it.
+    var closeOnionCircuits: @MainActor (String, Set<String>?) async -> [String]? = {
+        await BuiltInTor.shared.closeJoinedOnionCircuits(to: $0, only: $1)?.joined
+    }
+
+    /// The last retry on an onion node since the last success: the joined
+    /// circuits tor had then, and the wallet height.
+    private struct OnionRetry {
+        let onion: String
+        let joined: Set<String>
+        let height: UInt64
+    }
+    private var onionRetry: OnionRetry?
+
+    /// Before a retry: with Tor on and an onion node, tor's circuit to the
+    /// onion can be stuck (N8), so it is closed first. The first retry after
+    /// an error closes all the joined circuits. A later retry in a row closes
+    /// only those already joined at the previous retry: a slow new circuit
+    /// can join just before the timeout, and a close would start it again.
+    /// A clearnet node keeps its circuits.
+    private func closeOnionCircuitsBeforeRetry() async {
+        let nodeURL = UserDefaults.standard.string(forKey: isTestnet ? "selectedTestnetNodeURL" : "selectedNodeURL")
+        guard let onion = Self.builtInTorOnionHost(nodeURL: nodeURL, torEnabled: TorNetwork.isEnabled()) else { return }
+        let previous = onionRetry.flatMap { $0.onion == onion ? $0.joined : nil }
+        guard let joined = await closeOnionCircuits(onion, previous) else { return }
+        onionRetry = OnionRetry(onion: onion, joined: Set(joined), height: walletHeight)
+    }
+
+    /// A sync success ends a row of retries: Synced, or the wallet height
+    /// moves past its height at the last retry while the node answers.
+    private func endOnionRetriesAfterSuccess() {
+        guard let retry = onionRetry else { return }
+        if syncState == .synced || (daemonHeight > 0 && walletHeight > retry.height) { onionRetry = nil }
+    }
+
+    /// The node's onion host when the wallet reaches it through built-in
+    /// Tor, else nil. On iOS, Tor on is always built-in tor.
+    nonisolated static func builtInTorOnionHost(nodeURL: String?, torEnabled: Bool) -> String? {
+        guard torEnabled, let host = nodeURL.flatMap(URL.init(string:))?.host?.lowercased(),
+              host.hasSuffix(".onion") else { return nil }
+        return host
     }
 
     /// Restart sync to check for new blocks

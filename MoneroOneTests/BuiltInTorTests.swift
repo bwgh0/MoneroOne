@@ -17,6 +17,19 @@ private final class FakeTorEngine: TorEngine, @unchecked Sendable {
 
     func setNetwork(enabled: Bool) { network.append(enabled) }
 
+    /// Each onion and `only` set of a `closeJoinedRendCircuits` call.
+    /// `closeAnswer` nil never answers, as a tor that hangs.
+    private(set) var closed: [String] = []
+    private(set) var closeOnly: [Set<String>?] = []
+    var closeAnswer: BuiltInTor.CircuitSweep? = .init(joined: ["14"], closed: 1)
+
+    func closeJoinedRendCircuits(to onion: String, only: Set<String>?,
+                                 done: @escaping @Sendable (_ joined: [String], _ closed: Int) -> Void) {
+        closed.append(onion)
+        closeOnly.append(only)
+        if let closeAnswer { done(closeAnswer.joined, closeAnswer.closed) }
+    }
+
     func send(_ event: TorEngineEvent) { handler?(event) }
 }
 
@@ -633,6 +646,111 @@ final class BuiltInTorTests: XCTestCase {
             guard ContinuousClock.now < deadline else { return XCTFail("Timed out") }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    // MARK: Onion circuits before a retry (N8)
+
+    private static let us = "5tvl5acn3sm7id4gzc4mj6n7lrwlyrhssr2r57zkxk6eugxwix4ze4qd"
+    private static let eu = "zu3oyzi45x3ul24sncs4245nlpz76jzizm36tvrkfvq2r33azzjv5syd"
+    private static let rend = "BUILD_FLAGS=IS_INTERNAL,NEED_CAPACITY,NEED_UPTIME PURPOSE=HS_CLIENT_REND"
+    /// The circuits of the bundled tor while the wallet syncs from the US onion.
+    static let onionCircuits = [
+        "14 BUILT \(path) \(rend) HS_STATE=HSCR_JOINED REND_QUERY=\(us) TIME_CREATED=2026-11-11T18:13:21.497411",
+        "15 BUILT \(path) \(rend) HS_STATE=HSCR_CONNECTING REND_QUERY=\(us)",
+        "16 BUILT \(path) \(rend) HS_STATE=HSCR_ESTABLISHED_WAITING REND_QUERY=\(us)",
+        "17 LAUNCHED BUILD_FLAGS=IS_INTERNAL,NEED_CAPACITY PURPOSE=HS_CLIENT_REND HS_STATE=HSCR_CONNECTING",
+        "18 BUILT \(path) BUILD_FLAGS=IS_INTERNAL,NEED_CAPACITY PURPOSE=HS_CLIENT_INTRO HS_STATE=HSCI_DONE REND_QUERY=\(us)",
+        "19 BUILT \(path) \(rend) HS_STATE=HSCR_JOINED REND_QUERY=\(eu)",
+        builtGeneral,
+        "30 BUILT \(path) \(rend) HS_STATE=HSCR_JOINED REND_QUERY=\(us.uppercased())",
+    ]
+
+    func testJoinedRendCircuitsParse() {
+        // Only the joined rend circuits to that onion: not one still being
+        // set up, an intro circuit, another onion or an exit circuit.
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: ["circuit-status="] + Self.onionCircuits + ["OK"],
+                                                     onion: Self.us + ".onion"), ["14", "30"])
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: Self.onionCircuits, onion: " \(Self.us.uppercased()).ONION "),
+                       ["14", "30"])
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: Self.onionCircuits, onion: Self.eu), ["19"])
+        // One circuit comes on the first line, after "circuit-status=".
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: ["circuit-status=\(Self.onionCircuits[0])", "OK"],
+                                                     onion: Self.us), ["14"])
+        // Through the parser, as tor sends a data block.
+        var parser = TorControlParser()
+        let block = (["250+circuit-status="] + Self.onionCircuits + [".", "250 OK", ""]).joined(separator: "\r\n")
+        let messages = parser.feed(Data(block.utf8))
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: messages[0].lines, onion: Self.us), ["14", "30"])
+
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: Self.onionCircuits, onion: ".onion"), [])
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: Self.onionCircuits, onion: "node.monero.one"), [])
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: ["circuit-status=", "OK"], onion: Self.us), [])
+        XCTAssertEqual(TorControl.joinedRendCircuits(inCircuitStatus: Self.noExit, onion: Self.us), [], "No REND_QUERY")
+    }
+
+    private func close(_ engine: EmbeddedTorEngine, _ onion: String, only: Set<String>? = nil) async -> BuiltInTor.CircuitSweep {
+        await withCheckedContinuation { continuation in
+            engine.closeJoinedRendCircuits(to: onion, only: only) { continuation.resume(returning: .init(joined: $0, closed: $1)) }
+        }
+    }
+
+    func testTheEngineClosesEachJoinedCircuitToTheOnion() async {
+        let control = FakeTorControl()
+        let engine = EmbeddedTorEngine(circuitPoll: .milliseconds(20), nudgeAfter: .seconds(60))
+        let noControl = await close(engine, Self.us)
+        XCTAssertEqual(noControl, .init(joined: [], closed: 0))
+        engine.attach(control: control) { _ in }
+        control.circuits = Self.onionCircuits
+
+        let closed = await close(engine, Self.us + ".onion")
+        XCTAssertEqual(closed, .init(joined: ["14", "30"], closed: 2))
+        XCTAssertEqual(control.commands, ["GETINFO circuit-status", "CLOSECIRCUIT 14", "CLOSECIRCUIT 30"])
+
+        control.circuits = Array(Self.onionCircuits[1...4])
+        let none = await close(engine, Self.us)
+        XCTAssertEqual(none, .init(joined: [], closed: 0))
+        XCTAssertEqual(control.commands.count, 4, "Only the circuit-status question: circuits being set up stay")
+
+        // A later retry in a row: only the circuits joined at the previous one.
+        control.circuits = Self.onionCircuits
+        let only = await close(engine, Self.us, only: ["30", "9"])
+        XCTAssertEqual(only, .init(joined: ["14", "30"], closed: 1))
+        XCTAssertEqual(Array(control.commands.dropFirst(4)), ["GETINFO circuit-status", "CLOSECIRCUIT 30"])
+        let keepAll = await close(engine, Self.us, only: [])
+        XCTAssertEqual(keepAll, .init(joined: ["14", "30"], closed: 0))
+        XCTAssertEqual(control.commands.count, 7, "Circuit 14 joined since the previous retry: it stays")
+    }
+
+    func testOnionCircuitsCloseOnlyWhileTorIsReadyAndNoSendRuns() async {
+        let sends = SendsInFlight()
+        let tor = makeTor(sends: sends)
+        let onion = Self.us + ".onion"
+        let off = await tor.closeJoinedOnionCircuits(to: onion)
+        XCTAssertNil(off)
+        tor.setEnabled(true)
+        let connecting = await tor.closeJoinedOnionCircuits(to: onion)
+        XCTAssertNil(connecting)
+        engines[0].send(.ready(Self.proxy(53_731)))
+        await deliverEvents()
+        sends.begin()
+        let duringSend = await tor.closeJoinedOnionCircuits(to: onion)
+        XCTAssertNil(duringSend)
+        XCTAssertEqual(engines[0].closed, [], "Not before Ready, and never while a send is in flight")
+
+        sends.end()
+        let ready = await tor.closeJoinedOnionCircuits(to: onion)
+        XCTAssertEqual(ready, .init(joined: ["14"], closed: 1))
+        let later = await tor.closeJoinedOnionCircuits(to: onion, only: ["14"])
+        XCTAssertEqual(later, .init(joined: ["14"], closed: 1))
+        XCTAssertEqual(engines[0].closed, [onion, onion])
+        XCTAssertEqual(engines[0].closeOnly, [nil, ["14"]])
+
+        // A tor that does not answer holds the retry for the limit only.
+        engines[0].closeAnswer = nil
+        let started = ContinuousClock.now
+        let noAnswer = await tor.closeJoinedOnionCircuits(to: onion)
+        XCTAssertNil(noAnswer)
+        XCTAssertLessThan(started.duration(to: .now), BuiltInTor.circuitCloseLimit + .seconds(1))
     }
 
     // MARK: The linked tor

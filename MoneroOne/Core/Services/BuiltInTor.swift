@@ -185,6 +185,26 @@ enum TorControl {
                 && !fields.contains { $0.hasPrefix("BUILD_FLAGS=") && ($0.contains("IS_INTERNAL") || $0.contains("ONEHOP_TUNNEL")) }
         }
     }
+
+    /// The ids of the circuits in tor's reply to `GETINFO circuit-status`
+    /// that carry the streams to `onion` (with or without ".onion"):
+    /// purpose HS_CLIENT_REND, state HSCR_JOINED, REND_QUERY the onion.
+    /// Circuits still being set up (HSCR_CONNECTING, HSCR_ESTABLISHED_*) are
+    /// not listed: they end or join by themselves.
+    static func joinedRendCircuits(inCircuitStatus lines: [String], onion: String) -> [String] {
+        var query = onion.trimmingCharacters(in: .whitespaces).lowercased()
+        if query.hasSuffix(".onion") { query.removeLast(".onion".count) }
+        guard !query.isEmpty else { return [] }
+        return lines.compactMap { line in
+            var text = Substring(line.trimmingCharacters(in: .whitespaces))
+            if text.hasPrefix("circuit-status=") { text = text.dropFirst("circuit-status=".count) }
+            let fields = text.split(separator: " ")
+            guard fields.count >= 3, fields[0].allSatisfy({ $0.isASCII && $0.isNumber }),
+                  fields.contains("PURPOSE=HS_CLIENT_REND"), fields.contains("HS_STATE=HSCR_JOINED"),
+                  fields.contains(where: { $0.lowercased() == "rend_query=\(query)" }) else { return nil }
+            return String(fields[0])
+        }
+    }
 }
 
 /// Splits the bytes of a control connection into replies and events.
@@ -345,6 +365,11 @@ protocol TorEngine: AnyObject {
     /// every connection while it is off. After on, the bootstrap status
     /// follows, and `.ready` with the SOCKS port once tor has a circuit.
     func setNetwork(enabled: Bool)
+    /// Closes tor's joined circuits to `onion`
+    /// (`TorControl.joinedRendCircuits`), or only those of them in `only`.
+    /// `done` gets the ids of all the joined circuits and how many tor closed.
+    func closeJoinedRendCircuits(to onion: String, only: Set<String>?,
+                                 done: @escaping @Sendable (_ joined: [String], _ closed: Int) -> Void)
 }
 
 /// Tor in this process, through the tor_api.h functions of TorKit.
@@ -480,6 +505,27 @@ final class EmbeddedTorEngine: TorEngine, @unchecked Sendable {
         guard let control else { return reply(nil) }
         control.send("GETINFO \(key)") { message in
             reply(message.flatMap { $0.code == 250 ? $0.lines : nil })
+        }
+    }
+
+    func closeJoinedRendCircuits(to onion: String, only: Set<String>?,
+                                 done: @escaping @Sendable (_ joined: [String], _ closed: Int) -> Void) {
+        guard let control = lock.withLock({ self.control }) else { return done([], 0) }
+        control.send("GETINFO circuit-status") { reply in
+            let joined = reply.map { $0.code == 250 ? TorControl.joinedRendCircuits(inCircuitStatus: $0.lines, onion: onion) : [] } ?? []
+            let ids = joined.filter { only?.contains($0) ?? true }
+            guard let last = ids.last else { return done(joined, 0) }
+            let closed = OSAllocatedUnfairLock(initialState: 0)
+            // Replies come in the order of the commands: the last one ends it.
+            for id in ids {
+                control.send("CLOSECIRCUIT \(id)") { reply in
+                    let count = closed.withLock { count in
+                        if reply?.code == 250 { count += 1 }
+                        return count
+                    }
+                    if id == last { done(joined, count) }
+                }
+            }
         }
     }
 
@@ -705,6 +751,44 @@ final class BuiltInTor: ObservableObject {
                 self?.resumeWaiter(id, with: false)
             }
         }
+    }
+
+    /// The longest wait for tor's answer before a retry goes on without it.
+    static let circuitCloseLimit: Duration = .seconds(2)
+
+    /// Before a retry on an onion node (N8). wallet2's streams to the onion
+    /// share one SOCKS isolation key, so tor puts them all on one
+    /// rendezvous circuit. When that circuit stops carrying data, tor never
+    /// retires it: it does not move a late onion stream, and each new stream
+    /// renews the circuit's dirty time. So every retry went to the same
+    /// stuck circuit until a relaunch. This closes tor's joined circuits to
+    /// `onion`, and the retry's stream builds a new one. Only while tor is
+    /// ready and no send is in flight: a cut during a commit can hide a send
+    /// that the node took. With `only`, it closes only the joined circuits
+    /// in it (`WalletManager` picks them). Returns the ids of all the joined
+    /// circuits and how many closed, or nil when it did not ask tor or got
+    /// no answer.
+    func closeJoinedOnionCircuits(to onion: String, only: Set<String>? = nil) async -> CircuitSweep? {
+        guard status == .connected, sendsInFlight.isIdle, let engine else { return nil }
+        let sweep: CircuitSweep? = await withCheckedContinuation { continuation in
+            let pending = OSAllocatedUnfairLock<CheckedContinuation<CircuitSweep?, Never>?>(initialState: continuation)
+            let finish: @Sendable (CircuitSweep?) -> Void = { value in
+                pending.withLock { $0?.resume(returning: value); $0 = nil }
+            }
+            engine.closeJoinedRendCircuits(to: onion, only: only) { finish(CircuitSweep(joined: $0, closed: $1)) }
+            Task { [limit = Self.circuitCloseLimit] in
+                try? await Task.sleep(for: limit)
+                finish(nil)
+            }
+        }
+        DiagnosticLog.shared.log(sweep.map { "Tor: closed \($0.closed) of \($0.joined.count) joined circuit(s) to the onion node before the retry" }
+                                 ?? "Tor: no answer about the onion circuits, the retry goes on")
+        return sweep
+    }
+
+    struct CircuitSweep: Equatable, Sendable {
+        var joined: [String]
+        var closed: Int
     }
 
     private func start() {

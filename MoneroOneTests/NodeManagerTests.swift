@@ -1921,6 +1921,36 @@ final class SeedResetSyncTests: XCTestCase {
         XCTAssertEqual(manager.activeWallet?.cachedPrimaryAddress, "address-of-A")
     }
 
+    /// R-IE4 for a switch: the user switches to wallet B while the address
+    /// check of a phrase has wallet A stopped. The stop blanked the shown
+    /// address and balance. A's stored address and balance stay.
+    func testASwitchDuringTheAddressCheckKeepsTheStoredAddress() async throws {
+        var a = try seedWallet("A")
+        a.cachedPrimaryAddress = "address-of-A"
+        a.cachedBalance = 5
+        let b = try seedWallet("B")
+        let runningA = SpyWallet()
+        runningA.mainAddress = "address-of-A"
+        let runningB = SpyWallet()
+        runningB.mainAddress = "address-of-B"
+        let manager = WalletManager()
+        manager.wallets = [a, b]
+        manager.activeWallet = a
+        manager.openWalletForTesting = { id in id == b.id ? runningB : runningA }
+        try await manager.unlock(pin: pin)
+        XCTAssertTrue(manager.moneroWallet === runningA)
+
+        // The address check stops the wallet, then the user switches to B.
+        await manager.suspendActiveWalletForPairing()
+        XCTAssertEqual(manager.primaryAddress, "")
+        try await manager.switchToWallet(id: b.id)
+        XCTAssertTrue(manager.moneroWallet === runningB)
+
+        let stored = try XCTUnwrap(manager.wallets.first { $0.id == a.id })
+        XCTAssertEqual(stored.cachedPrimaryAddress, "address-of-A")
+        XCTAssertEqual(stored.cachedBalance, 5)
+    }
+
     /// R-IF1: a payment-link check starts while the reset opens the wallet
     /// again. The suspend waits for that open and stops its wallet, so the
     /// reset's wallet never runs beside the envelope wallet (it would hold

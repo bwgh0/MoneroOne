@@ -5031,10 +5031,12 @@ class WalletManager: ObservableObject {
                 info.cachedBalance = hardwareAwareBalance(viewBalance: wallet.balance, viewTransactions: wallet.transactions)
                 let addr = wallet.primaryAddress
                 info.cachedPrimaryAddress = addr.isEmpty ? nil : addr
-            } else {
+            } else if !primaryAddress.isEmpty {
                 info.cachedBalance = displayBalance
-                info.cachedPrimaryAddress = primaryAddress.isEmpty ? nil : primaryAddress
+                info.cachedPrimaryAddress = primaryAddress
             }
+            // Else a stop (the address check of a phrase) blanked the shown
+            // values: the stored address and balance stay (R-IE4).
             info.userCreatedSubaddressIndices = Array(userCreatedSubaddressIndices)
             previousInfo = info
             activeWallet = info

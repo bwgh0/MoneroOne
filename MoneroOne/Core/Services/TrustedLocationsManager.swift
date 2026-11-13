@@ -392,6 +392,10 @@ class TrustedLocationsManager: NSObject, ObservableObject {
     /// Check if sync should be blocked based on current location and user settings
     /// Returns true if sync should be BLOCKED, false if sync is allowed
     func shouldBlockSync() -> Bool {
+        // A Keychain read of the list that failed once is asked again here,
+        // so the block does not wait for the next unlock notice. Reads only
+        // while the load is pending.
+        reloadIfPending()
         // The stored list did not load, so the zone is not known: Block
         // Sync blocks. Before the first unlock the mode is not known either.
         if loadPending { return syncMode == .blockSync || !store.protectedDataAvailable() }

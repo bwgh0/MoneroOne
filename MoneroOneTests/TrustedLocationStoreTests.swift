@@ -299,6 +299,25 @@ final class TrustedLocationsLateLoadTests: XCTestCase {
         empty.syncMode = .blockSync
         XCTAssertFalse(empty.shouldBlockSync(), "no trusted location: never block")
     }
+
+    /// R-ID3: the Keychain read of the list failed once at the start, with
+    /// the gate open. The next ask reads the list again, with no unlock
+    /// notice: Block Sync does not block the foreground until the next
+    /// unlock of the phone.
+    func testTheNextAskReadsTheListAgainAfterAFailedRead() {
+        let gate = ProtectedData(keychainAnswers: { true }, defaultsAnswer: { true }, center: nil)
+        fake.failsReads = true
+        let manager = manager(gate: gate)
+        manager.syncMode = .blockSync
+        XCTAssertTrue(manager.shouldBlockSync(), "the list did not load: the zone is not known")
+
+        // The Keychain answers again. The list is empty.
+        fake.failsReads = false
+        fake.item = nil
+        defaults.set(false, forKey: TrustedLocationStore.inKeychainKey)
+        XCTAssertFalse(manager.shouldBlockSync(), "the list loaded as empty: no block")
+        XCTAssertEqual(manager.trustedLocations, [])
+    }
 }
 
 /// One Keychain item in memory.

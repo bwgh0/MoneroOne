@@ -209,12 +209,24 @@ struct UnlockView: View {
                 pin = ""
             } catch {
                 attempts += 1
-                errorMessage = String(localized: "Invalid PIN")
+                errorMessage = Self.unlockFailureMessage(error)
                 pin = ""
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
             isUnlocking = false
         }
+    }
+
+    /// The text under the PIN field after a failed unlock. Only a wrong PIN
+    /// reads "Invalid PIN" (the Keychain layer gives no seed and no view
+    /// key for it, which `unlock` reports as `invalidPin`). An unlock that
+    /// failed after the PIN passed its check, for example a wallet file
+    /// that did not open, gets the general text.
+    nonisolated static func unlockFailureMessage(_ error: Error) -> String {
+        if let walletError = error as? WalletError, walletError == .invalidPin {
+            return String(localized: "Invalid PIN")
+        }
+        return String(localized: "An unknown error occurred. Please try again.")
     }
 
     private func updateLockoutMessage() {

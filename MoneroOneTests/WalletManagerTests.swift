@@ -794,6 +794,68 @@ final class NeedsRestoreTests: XCTestCase {
         XCTAssertNil(KeychainContactVault().read(), "The Keychain item is gone too")
     }
 
+    // MARK: A right PIN and a wallet that does not open (UI4)
+
+    func testARightPinWithAWalletThatDoesNotOpenIsNotAnInvalidPin() async throws {
+        _ = try addSeedWallets(["A"])
+        let manager = WalletManager()
+        struct OpenFailed: Error {}
+        manager.openWalletForTesting = { _ in throw OpenFailed() }
+
+        do {
+            try await manager.unlock(pin: pin)
+            XCTFail("The open must fail")
+        } catch {
+            XCTAssertNotEqual(UnlockView.unlockFailureMessage(error), String(localized: "Invalid PIN"))
+            XCTAssertEqual(UnlockView.unlockFailureMessage(error), String(localized: "An unknown error occurred. Please try again."))
+        }
+        XCTAssertFalse(manager.isUnlocked)
+    }
+
+    func testAWrongPinIsAnInvalidPin() async throws {
+        _ = try addSeedWallets(["A"])
+        let manager = WalletManager()
+        manager.openWalletForTesting = { _ in XCTFail("A wrong PIN opens no wallet"); throw WalletError.notUnlocked }
+
+        do {
+            try await manager.unlock(pin: "000000")
+            XCTFail("A wrong PIN must not unlock")
+        } catch {
+            XCTAssertEqual(UnlockView.unlockFailureMessage(error), String(localized: "Invalid PIN"))
+        }
+    }
+
+    func testOnlyAWrongPinReadsInvalidPin() {
+        let invalidPin = String(localized: "Invalid PIN")
+        XCTAssertEqual(UnlockView.unlockFailureMessage(WalletError.invalidPin), invalidPin)
+        for error in [WalletError.invalidMnemonic, WalletError.notUnlocked, WalletError.saveFailed] as [Error]
+            + [KeychainError.saveFailed, KeychainError.encryptionFailed, URLError(.timedOut)] {
+            XCTAssertNotEqual(UnlockView.unlockFailureMessage(error), invalidPin, "\(error)")
+        }
+    }
+
+    // MARK: "Needs restore" and a wallet with a passphrase (IG7)
+
+    func testNeedsRestoreTurnsThePassphraseSwitchOnForAWalletWithAPassphrase() {
+        func wallet(_ hasPassphrase: Bool) -> WalletInfo {
+            WalletInfo(id: UUID(), name: "W", source: .seed(.legacy), createdAt: Date(), restoreHeight: 0, syncResetCount: 0,
+                       userCreatedSubaddressIndices: [], cachedPrimaryAddress: nil, cachedBalance: nil, hasPassphrase: hasPassphrase)
+        }
+        let plain = wallet(false), other = wallet(false), secret = wallet(true), secret2 = wallet(true)
+        let all = [plain, other, secret, secret2]
+        func startsOn(_ target: NeedsRestoreTarget?, needing: [WalletInfo]) -> Bool {
+            RestoreWalletView.passphraseStartsOn(target: target, wallets: all, needingRestore: Set(needing.map(\.id)))
+        }
+
+        XCTAssertTrue(startsOn(.wallet(secret.id), needing: [secret]), "The row of a wallet with a passphrase")
+        XCTAssertFalse(startsOn(.wallet(plain.id), needing: [plain, secret]))
+        XCTAssertFalse(startsOn(.wallet(UUID()), needing: [secret]), "An unknown wallet")
+        XCTAssertTrue(startsOn(.any, needing: [secret, secret2]), "Every wallet that needs restore has one")
+        XCTAssertFalse(startsOn(.any, needing: [plain, secret]), "Mixed: the person turns it on")
+        XCTAssertFalse(startsOn(.any, needing: []))
+        XCTAssertFalse(startsOn(nil, needing: [secret]), "A plain restore of a new wallet")
+    }
+
     // MARK: Widgets after a removal (IJ4) and failed sends (IJ3)
 
     /// Puts a wallet's numbers in the App Group file, as an open wallet with

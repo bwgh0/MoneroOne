@@ -57,7 +57,11 @@ struct NeedsRestoreView: View {
             .readableColumn()
             .detectSquatScreen($isSquat)
             .navigationDestination(isPresented: $showRestore) {
-                RestoreWalletView(needsRestoreTarget: .any)
+                RestoreWalletView(
+                    needsRestoreTarget: .any,
+                    passphraseStartsOn: RestoreWalletView.passphraseStartsOn(
+                        target: .any, wallets: walletManager.wallets, needingRestore: walletManager.walletsNeedingRestore)
+                )
             }
             .alert(
                 Text(String(localized: "Remove \(wallets.count) wallets? This is permanent.", comment: "Confirm: remove every wallet from this iPhone")),
@@ -193,7 +197,9 @@ struct NeedsRestoreCover: View {
             RestoreWalletView(
                 isAddingWallet: true,
                 existingPin: walletManager.currentPinForAddWallet,
-                needsRestoreTarget: .wallet(walletId)
+                needsRestoreTarget: .wallet(walletId),
+                passphraseStartsOn: RestoreWalletView.passphraseStartsOn(
+                    target: .wallet(walletId), wallets: walletManager.wallets, needingRestore: walletManager.walletsNeedingRestore)
             )
             .horizontalBarsOnDuo()
             .toolbar {

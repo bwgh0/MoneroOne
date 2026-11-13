@@ -22,6 +22,16 @@ struct RestoreWalletView: View {
     /// restore. The wallet keeps its name, icon and restore height, so the
     /// creation date step is skipped.
     var needsRestoreTarget: NeedsRestoreTarget? = nil
+
+    /// `passphraseStartsOn`: see `passphraseStartsOn(target:wallets:needingRestore:)`.
+    init(isAddingWallet: Bool = false, existingPin: String? = nil, needsRestoreTarget: NeedsRestoreTarget? = nil,
+         passphraseStartsOn: Bool = false) {
+        self.isAddingWallet = isAddingWallet
+        self.existingPin = existingPin
+        self.needsRestoreTarget = needsRestoreTarget
+        _usePassphrase = State(initialValue: passphraseStartsOn)
+    }
+
     @State private var needsRestoreMatch: WalletManager.NeedsRestoreMatch?
     /// The phrase is being checked against the wallets that need restore.
     @State private var isMatching = false
@@ -148,6 +158,23 @@ struct RestoreWalletView: View {
 
     private static let seedTopID = "seedTop"
     private static let passphraseID = "passphrase"
+
+    /// "Needs restore": whether the Passphrase switch starts on. A wallet
+    /// made with a passphrase restores only with it; with the switch off
+    /// the right words read as "for a different wallet". On for the row of
+    /// such a wallet, and on the restore screen when every wallet that
+    /// needs restore has a passphrase.
+    nonisolated static func passphraseStartsOn(target: NeedsRestoreTarget?, wallets: [WalletInfo], needingRestore: Set<UUID>) -> Bool {
+        switch target {
+        case nil:
+            return false
+        case .wallet(let id):
+            return wallets.first { $0.id == id }?.hasPassphrase == true
+        case .any:
+            let candidates = wallets.filter { needingRestore.contains($0.id) }
+            return !candidates.isEmpty && candidates.allSatisfy(\.hasPassphrase)
+        }
+    }
 
     /// A typed phrase and the wallet it opens with the passphrase.
     private struct PassphraseSeed: Equatable {

@@ -116,6 +116,50 @@ enum SeedPassphraseDerivation {
         }
     }
 
+    // MARK: - Backup words
+
+    /// What Backup Seed shows for a wallet.
+    struct BackupWords: Equatable {
+        /// The words to write down.
+        let words: [String]
+        /// True: the open wallet's other seed formats may show next to them.
+        let offersOtherFormats: Bool
+        /// True: the words open the wallet only with the passphrase.
+        let needsPassphrase: Bool
+    }
+
+    /// The words Backup Seed shows for a wallet with the stored seed
+    /// `stored`. `written`: the words the user wrote down for a wallet with
+    /// a passphrase, nil for every other wallet.
+    ///
+    /// Stored words that are an encrypted Polyseed are not a backup. A build
+    /// before 1.1.0 restored such words with no passphrase, so the wallet's
+    /// keys come from the still-encrypted data. A restore of those 16 words
+    /// asks for the passphrase and opens another wallet. The backup is the
+    /// 25 words of the wallet's key, and only those: no other format shows.
+    /// Nil when the 25 words cannot be made: show no words then.
+    static func backupWords(stored: [String], written: [String]?) -> BackupWords? {
+        if let written {
+            return BackupWords(words: written, offersOtherFormats: false, needsPassphrase: true)
+        }
+        if isEncryptedPolyseed(stored) {
+            guard let key = SeedPassphrase.polyseedWalletKey(polyseedString(stored)),
+                  let words = try? keyWords(key, list: SeedWordlists.legacyEnglishIndex) else {
+                return nil
+            }
+            return BackupWords(words: words, offersOtherFormats: false, needsPassphrase: false)
+        }
+        return BackupWords(words: stored, offersOtherFormats: true, needsPassphrase: false)
+    }
+
+    /// True when `words` carry the Polyseed encrypted bit, by the app's
+    /// validator or by the Polyseed library.
+    private static func isEncryptedPolyseed(_ words: [String]) -> Bool {
+        guard words.count == SeedFormat.polyseed.wordCount else { return false }
+        if case .passphrase = SeedPhraseValidator.validate(words, format: .polyseed) { return true }
+        return SeedPassphrase.polyseedIsEncrypted(polyseedString(words)) == true
+    }
+
     // MARK: - Private
 
     private static func check(_ passphrase: String) throws {

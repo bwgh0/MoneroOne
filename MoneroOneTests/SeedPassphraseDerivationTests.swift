@@ -111,11 +111,78 @@ final class SeedPassphraseDerivationTests: XCTestCase {
         XCTAssertThrowsError(try SeedPassphraseDerivation.create(words: words(polyseedEncrypted), passphrase: "x"), "create takes plain words")
     }
 
+    // MARK: - Backup words
+
+    /// Seeds that open their wallet as written show as before: the stored
+    /// words, and the open wallet's other formats.
+    func testBackupShowsTheStoredWordsOfAPlainSeed() {
+        for stored in [words(polyseed), words(legacy), bip39] {
+            XCTAssertEqual(
+                SeedPassphraseDerivation.backupWords(stored: stored, written: nil),
+                .init(words: stored, offersOtherFormats: true, needsPassphrase: false),
+                "\(stored.count) words"
+            )
+        }
+    }
+
+    /// A wallet with a passphrase (1.1.1) shows the words the user wrote
+    /// down, with no other format, as before.
+    func testBackupShowsTheWrittenWordsOfAPassphraseWallet() throws {
+        let created = try SeedPassphraseDerivation.create(words: words(polyseed), passphrase: "password")
+        XCTAssertEqual(created.displayWords, words(polyseedEncrypted))
+        XCTAssertEqual(
+            SeedPassphraseDerivation.backupWords(stored: created.walletWords, written: created.displayWords),
+            .init(words: words(polyseedEncrypted), offersOtherFormats: false, needsPassphrase: true)
+        )
+        let restored = try SeedPassphraseDerivation.restore(words: words(legacy), passphrase: "password")
+        XCTAssertEqual(
+            SeedPassphraseDerivation.backupWords(stored: restored.words, written: words(legacy)),
+            .init(words: words(legacy), offersOtherFormats: false, needsPassphrase: true)
+        )
+        // No written words on file: the wallet's own seed, as before.
+        XCTAssertEqual(
+            SeedPassphraseDerivation.backupWords(stored: created.walletWords, written: nil),
+            .init(words: created.walletWords, offersOtherFormats: true, needsPassphrase: false)
+        )
+    }
+
+    /// A build before 1.1.0 restored encrypted Polyseed words with no
+    /// passphrase: the wallet's keys come from the still-encrypted data.
+    /// Those 16 words are not its backup (a restore asks for the passphrase
+    /// and opens another wallet). Its backup is the 25 words of its key, and
+    /// only those: they open the old wallet's address.
+    func testBackupOfEncryptedWordsOpenedWithNoPassphraseIsThe25Words() async throws {
+        let stored = words(polyseedEncrypted)
+        let backup = try XCTUnwrap(SeedPassphraseDerivation.backupWords(stored: stored, written: nil))
+        XCTAssertEqual(backup.words.count, 25)
+        XCTAssertNotEqual(backup.words, stored)
+        XCTAssertFalse(backup.offersOtherFormats, "no picker, so no 16 words")
+        XCTAssertFalse(backup.needsPassphrase)
+
+        // The old wallet: the stored words as unlock opens them.
+        let old = try await restoredWallet(stored)
+        XCTAssertFalse(old.address.isEmpty)
+        let fromBackup = try await restoredWallet(backup.words)
+        XCTAssertEqual(fromBackup.address, old.address, "the 25 words restore the old wallet")
+        XCTAssertEqual(backup.words, old.legacyWords, "the open wallet's own 25 words")
+
+        // The 16 words with their passphrase open another wallet.
+        let decrypted = try SeedPassphraseDerivation.restore(words: stored, passphrase: "password")
+        let other = try await restoredAddress(decrypted.words)
+        XCTAssertNotEqual(other, old.address)
+    }
+
     // MARK: - Helpers
 
     /// The address a real wallet2 restore of `seed` opens, through the
     /// unlock handoff.
     private func restoredAddress(_ seed: [String]) async throws -> String {
+        try await restoredWallet(seed).address
+    }
+
+    /// The wallet a real wallet2 restore of `seed` opens, through the
+    /// unlock handoff: its address and its own 25 words.
+    private func restoredWallet(_ seed: [String]) async throws -> (address: String, legacyWords: [String]) {
         let walletId = "seed-passphrase-test-\(UUID().uuidString)"
         defer {
             if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
@@ -136,8 +203,9 @@ final class SeedPassphraseDerivationTests: XCTestCase {
         )
         await kit.prepareOnly()
         let address = kit.runtimePrimaryAddress
+        let legacyWords = (kit.getLegacySeed() ?? "").split(separator: " ").map(String.init)
         await kit.stopAsync()
-        return address
+        return (address, legacyWords)
     }
 }
 

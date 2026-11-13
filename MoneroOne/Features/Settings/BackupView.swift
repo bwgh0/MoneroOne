@@ -224,18 +224,19 @@ struct BackupView: View {
                 // apart from the words that open it. Show the written-down
                 // words, and no alternate formats: those come from the
                 // effective key and would restore without the passphrase.
-                if walletManager.activeWallet?.hasPassphrase == true,
-                   let display = try walletManager.getDisplaySeedPhrase(pin: pin, expectedWalletId: boundId) {
-                    seedPhrase = display
-                    legacySeed = nil
-                    polyseedWords = nil
-                    needsPassphrase = true
-                } else {
-                    seedPhrase = seed
-                    legacySeed = walletManager.getLegacySeed()
-                    polyseedWords = walletManager.getPolyseed()
-                    needsPassphrase = false
+                let written = walletManager.activeWallet?.hasPassphrase == true
+                    ? try walletManager.getDisplaySeedPhrase(pin: pin, expectedWalletId: boundId)
+                    : nil
+                // The stored words are not always the backup: see
+                // `SeedPassphraseDerivation.backupWords`.
+                guard let backup = SeedPassphraseDerivation.backupWords(stored: seed, written: written) else {
+                    errorMessage = WalletError.invalidMnemonic.localizedDescription
+                    return
                 }
+                seedPhrase = backup.words
+                legacySeed = backup.offersOtherFormats ? walletManager.getLegacySeed() : nil
+                polyseedWords = backup.offersOtherFormats ? walletManager.getPolyseed() : nil
+                needsPassphrase = backup.needsPassphrase
                 isUnlocked = true
                 errorMessage = nil
             } else {

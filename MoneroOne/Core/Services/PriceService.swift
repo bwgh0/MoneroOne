@@ -104,6 +104,17 @@ class PriceService: ObservableObject {
 
     init() {
         loadCurrency()
+        ProtectedData.shared.whenAvailable { [weak self] late in
+            if late { self?.reloadSettings() }
+        }
+    }
+
+    /// The currency and Fiat Mode as saved, for a service that read them
+    /// before the first unlock (USD, Fiat Mode off).
+    func reloadSettings() {
+        loadCurrency()
+        let fiatFirst = UserDefaults.standard.bool(forKey: Self.fiatFirstKey)
+        if fiatFirst != showFiatFirst { showFiatFirst = fiatFirst }
     }
 
     deinit {
@@ -111,7 +122,7 @@ class PriceService: ObservableObject {
     }
 
     private func loadCurrency() {
-        if let saved = UserDefaults.standard.string(forKey: "selectedCurrency") {
+        if let saved = UserDefaults.standard.string(forKey: "selectedCurrency"), saved != selectedCurrency {
             selectedCurrency = saved
         }
     }

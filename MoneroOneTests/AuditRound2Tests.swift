@@ -198,6 +198,103 @@ final class LaunchBeforeFirstUnlockTests: XCTestCase {
         XCTAssertEqual(deletes, 1, "a fresh install still drops a leftover item")
     }
 
+    // MARK: - The gate asks again (first unlock, design 1)
+
+    /// At the unlock the Keychain answers while UserDefaults still gives no
+    /// wallet list for a moment. No second notice comes: the gate asks
+    /// again by itself.
+    func testTheGateAsksAgainWhenUserDefaultsLagsBehindTheUnlock() async {
+        var keychain = false
+        var asked = 0
+        let gate = ProtectedData(keychainAnswers: { keychain }, defaultsAnswer: { asked += 1; return asked > 2 },
+                                 center: nil, retryWait: .milliseconds(20))
+        let ran = expectation(description: "the waiting work ran")
+        gate.whenAvailable { late in
+            XCTAssertTrue(late)
+            ran.fulfill()
+        }
+        keychain = true
+        gate.recheck()
+        XCTAssertFalse(gate.isAvailable, "UserDefaults gave no wallet list yet")
+        await fulfillment(of: [ran], timeout: 3)
+        XCTAssertTrue(gate.isAvailable)
+        XCTAssertEqual(asked, 3)
+    }
+
+    /// A phone with no wallet never gives a saved list: the gate stops
+    /// asking after a few tries. The next notice starts again.
+    func testTheGateStopsAskingAfterAFewTries() async throws {
+        var keychain = false
+        var asked = 0
+        let gate = ProtectedData(keychainAnswers: { keychain }, defaultsAnswer: { asked += 1; return false },
+                                 center: nil, retryWait: .milliseconds(5))
+        gate.recheck()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(asked, 0, "the Keychain does not answer: the phone is still locked, nothing to ask")
+
+        keychain = true
+        gate.recheck()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(gate.isAvailable)
+        XCTAssertEqual(asked, 1 + ProtectedData.retries)
+    }
+
+    // MARK: - Price alerts (first unlock, design 1)
+
+    private func alert(_ price: Double) -> PriceAlert {
+        PriceAlert(targetPrice: price, alertType: .above, currency: "usd")
+    }
+
+    private func storedAlerts() -> [PriceAlert] {
+        defaults.data(forKey: "priceAlerts").flatMap { try? JSONDecoder().decode([PriceAlert].self, from: $0) } ?? []
+    }
+
+    /// The service was made while UserDefaults read as empty. An alert
+    /// added after the unlock must join the saved alerts, not replace them.
+    func testAnAlertAddedAfterALateUnlockJoinsTheSavedAlerts() throws {
+        var answers = false
+        let gate = ProtectedData(keychainAnswers: { answers }, defaultsAnswer: { true }, center: nil)
+        // Before the first unlock UserDefaults gives nothing.
+        let service = PriceAlertService(defaults: defaults, gate: gate)
+        XCTAssertEqual(service.alerts.count, 0)
+
+        // After the unlock the 3 saved alerts read back.
+        let saved = [alert(100), alert(200), alert(300)]
+        defaults.set(try JSONEncoder().encode(saved), forKey: "priceAlerts")
+        answers = true
+        gate.recheck()
+        XCTAssertEqual(service.alerts.map(\.id), saved.map(\.id), "the saved alerts did not load when the gate opened")
+
+        service.addAlert(type: .below, targetPrice: 50, currency: "usd")
+        XCTAssertEqual(storedAlerts().count, 4, "the added alert replaced the saved alerts")
+        XCTAssertEqual(Array(storedAlerts().map(\.id).prefix(3)), saved.map(\.id))
+    }
+
+    /// While the stores cannot be read the list in memory is not the saved
+    /// list, so no save runs.
+    func testNoAlertSaveWhileTheGateIsShut() throws {
+        let gate = ProtectedData(keychainAnswers: { false }, defaultsAnswer: { true }, center: nil)
+        let service = PriceAlertService(defaults: defaults, gate: gate)
+        // The saved alerts, which this process cannot read yet.
+        let saved = [alert(100), alert(200), alert(300)]
+        defaults.set(try JSONEncoder().encode(saved), forKey: "priceAlerts")
+
+        service.addAlert(type: .below, targetPrice: 50, currency: "usd")
+        XCTAssertEqual(storedAlerts().map(\.id), saved.map(\.id), "a save while the gate is shut replaced the saved alerts")
+    }
+
+    /// A normal launch: the gate is open and every change saves, as before.
+    func testAlertsSaveOnANormalLaunch() {
+        let gate = ProtectedData(keychainAnswers: { true }, defaultsAnswer: { true }, center: nil)
+        let service = PriceAlertService(defaults: defaults, gate: gate)
+        service.addAlert(type: .above, targetPrice: 100, currency: "usd")
+        service.addAlert(type: .below, targetPrice: 50, currency: "usd")
+        XCTAssertEqual(storedAlerts().count, 2)
+        service.removeAlert(service.alerts[0])
+        XCTAssertEqual(storedAlerts().map(\.targetPrice), [50])
+        XCTAssertEqual(PriceAlertService(defaults: defaults, gate: gate).alerts.map(\.targetPrice), [50])
+    }
+
     /// The probe is an after-first-unlock item, like the wallet items, and
     /// it answers in a running app.
     func testTheKeychainProbeAnswers() {

@@ -50,9 +50,19 @@ class PriceAlertService: ObservableObject {
 
     nonisolated static let cooldownInterval: TimeInterval = 3600 // 1 hour
     private static let storageKey = "priceAlerts"
+    private let defaults: UserDefaults
+    private let gate: ProtectedData
 
-    init() {
+    /// `defaults` and `gate`: tests pass their own.
+    init(defaults: UserDefaults = .standard, gate: ProtectedData = .shared) {
+        self.defaults = defaults
+        self.gate = gate
         loadAlerts()
+        // A process that started before the first unlock read no alerts.
+        // Load the saved alerts when the stores can be read.
+        gate.whenAvailable { [weak self] late in
+            if late { self?.loadAlerts() }
+        }
     }
 
     func addAlert(type: PriceAlert.AlertType, targetPrice: Double, currency: String) {
@@ -107,16 +117,19 @@ class PriceAlertService: ObservableObject {
     }
 
     func saveAlerts() {
+        // While the stores cannot be read, `alerts` is not the saved list:
+        // a save would replace the saved alerts.
+        guard gate.isAvailable else { return }
         do {
             let data = try JSONEncoder().encode(alerts)
-            UserDefaults.standard.set(data, forKey: Self.storageKey)
+            defaults.set(data, forKey: Self.storageKey)
         } catch {
             // Encoding shouldn't fail for this simple type
         }
     }
 
     func loadAlerts() {
-        guard let data = UserDefaults.standard.data(forKey: Self.storageKey) else { return }
+        guard let data = defaults.data(forKey: Self.storageKey) else { return }
         do {
             alerts = try JSONDecoder().decode([PriceAlert].self, from: data)
         } catch {

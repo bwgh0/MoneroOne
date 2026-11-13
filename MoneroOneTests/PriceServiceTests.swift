@@ -32,6 +32,30 @@ final class PriceServiceTests: XCTestCase {
         }
     }
 
+    // MARK: - A late first unlock
+
+    /// A service made before the first unlock read no settings (USD, Fiat
+    /// Mode off). It reads them again when the stores can be read.
+    func testCurrencyAndFiatModeAreReadAgainAfterALateUnlock() {
+        UserDefaults.standard.removeObject(forKey: "selectedCurrency")
+        UserDefaults.standard.removeObject(forKey: PriceService.fiatFirstKey)
+        let service = PriceService()
+        XCTAssertEqual(service.selectedCurrency, "usd")
+        XCTAssertFalse(service.showFiatFirst)
+
+        // After the unlock the saved settings read back. The gate calls this.
+        UserDefaults.standard.set("eur", forKey: "selectedCurrency")
+        UserDefaults.standard.set(true, forKey: PriceService.fiatFirstKey)
+        service.reloadSettings()
+        XCTAssertEqual(service.selectedCurrency, "eur")
+        XCTAssertTrue(service.showFiatFirst)
+
+        // With nothing saved the values stay.
+        UserDefaults.standard.removeObject(forKey: "selectedCurrency")
+        service.reloadSettings()
+        XCTAssertEqual(service.selectedCurrency, "eur")
+    }
+
     // MARK: - Fiat Mode
 
     func testFiatModeIsOffByDefaultAndPersists() {

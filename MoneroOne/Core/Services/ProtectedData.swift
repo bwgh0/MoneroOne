@@ -15,9 +15,12 @@ import UIKit
 /// stores still read.
 final class ProtectedData: @unchecked Sendable {
     static let shared = ProtectedData()
+    /// How many times `recheck` asks UserDefaults again by itself.
+    static let retries = 5
 
     private let keychainAnswers: () -> Bool
     private let defaultsAnswer: () -> Bool
+    private let retryWait: Duration
     private let lock = NSLock()
     private var available: Bool
     private var waiting: [@MainActor (Bool) -> Void] = []
@@ -29,10 +32,12 @@ final class ProtectedData: @unchecked Sendable {
     init(
         keychainAnswers: @escaping () -> Bool = ProtectedData.keychainProbe,
         defaultsAnswer: @escaping () -> Bool = { WalletStore.hasSavedList },
-        center: NotificationCenter? = .default
+        center: NotificationCenter? = .default,
+        retryWait: Duration = .milliseconds(500)
     ) {
         self.keychainAnswers = keychainAnswers
         self.defaultsAnswer = defaultsAnswer
+        self.retryWait = retryWait
         available = keychainAnswers()
         guard !available, let center else { return }
         // The first unlock, and the app on screen (the phone is unlocked
@@ -70,9 +75,26 @@ final class ProtectedData: @unchecked Sendable {
     /// UserDefaults after it. So here the Keychain answer is not enough: the
     /// saved wallet list must read back too. With no saved list (no wallet
     /// yet, or UserDefaults still empty) the work waits for the next launch.
+    ///
+    /// UserDefaults can lag a moment behind the unlock, and no second
+    /// notice comes. So while the Keychain answers and the list does not
+    /// read back, this asks again `retries` times, `retryWait` apart.
     @MainActor
     func recheck() {
-        guard !isAvailable, keychainAnswers(), defaultsAnswer() else { return }
+        recheck(retriesLeft: Self.retries)
+    }
+
+    @MainActor
+    private func recheck(retriesLeft: Int) {
+        guard !isAvailable, keychainAnswers() else { return }
+        guard defaultsAnswer() else {
+            guard retriesLeft > 0 else { return }
+            Task { @MainActor [weak self, retryWait] in
+                try? await Task.sleep(for: retryWait)
+                self?.recheck(retriesLeft: retriesLeft - 1)
+            }
+            return
+        }
         let work = lock.withLock { () -> [@MainActor (Bool) -> Void] in
             available = true
             defer { waiting = [] }

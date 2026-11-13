@@ -1427,6 +1427,15 @@ class KeychainStorage {
         return Self.pinChangeSettled
     }
 
+    /// Remove All: no wallet is left for a stored change to write, so the
+    /// stored change goes too. Left behind, it would set its PIN length for
+    /// the lock screen when the next wallet is saved (`finishPinChange`).
+    func discardPinChange() {
+        Self.pinChangeLock.lock()
+        defer { Self.pinChangeLock.unlock() }
+        deleteKeychainItem(account: Self.pendingPinChangeAccount)
+    }
+
     private static func isWalletPrefix(_ prefix: String) -> Bool {
         prefix.hasPrefix(walletAccountPrefix) && UUID(uuidString: String(prefix.dropFirst(walletAccountPrefix.count))) != nil
     }

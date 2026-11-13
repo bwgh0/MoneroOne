@@ -646,6 +646,36 @@ final class ChangePinKillTests: XCTestCase {
         XCTAssertTrue(try keychain.getSeed(pin: newPin, walletId: f.plainId) == f.plainWords)
         XCTAssertFalse(keychain.hasPendingPinChangeForTesting)
     }
+
+    /// R-IA1. A launch could not finish a stored change (a Keychain write
+    /// failed), and the user removed every wallet. The stored change must go
+    /// with the wallets: left behind, it sets its PIN length for the lock
+    /// screen when the next wallet is saved, and that wallet's PIN has
+    /// another length.
+    func testRemoveAllDropsAStoredChangeAndItsPinLength() throws {
+        let f = try addThreeWallets()
+        KeychainStorage.writesUntilKillForTesting = 1
+        XCTAssertThrowsError(try keychain.commitPinChange(try sealedUnderTheNewPin(f), newPin: newPin))
+
+        // The next launch cannot finish the change.
+        KeychainStorage.relaunchForTesting()
+        let failing = "one.monero.MoneroOne.wallet.\(f.plainId.uuidString).seed"
+        KeychainStorage.failWriteForTesting = { $0 == failing }
+        let manager = WalletManager()
+        XCTAssertTrue(keychain.hasPendingPinChangeForTesting, "the test did not leave a stored change")
+
+        manager.deleteAllWallets()
+        XCTAssertFalse(keychain.hasPendingPinChangeForTesting, "Remove All left the stored change")
+
+        // A new wallet with a PIN of the old length. Onboarding sets the
+        // length before the save.
+        KeychainStorage.failWriteForTesting = nil
+        setLength(oldPin.count)
+        try manager.addWallet(name: "New", mnemonic: manager.generatePolyseed(), pin: oldPin)
+        XCTAssertEqual(lockScreenLength(), oldPin.count, "the lock screen took the PIN length of a change that no wallet has")
+        XCTAssertEqual(keychain.getPinLength(), oldPin.count)
+        XCTAssertFalse(keychain.hasPendingPinChangeForTesting)
+    }
 }
 
 // MARK: - Other saves over a wallet's stored keys, cut off by a process kill

@@ -4900,6 +4900,8 @@ class WalletManager: ObservableObject {
         for id in ids {
             deleteWallet(id: id, switchToNext: false)
         }
+        // A Change PIN that no launch could finish has no wallet left.
+        keychain.discardPinChange()
         // Remove All is the full wipe: payment links and their secrets too.
         EnvelopeStore.shared.removeAll()
         Task { await EnvelopeRuntime.shared.wipeAll() }

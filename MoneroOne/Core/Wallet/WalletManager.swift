@@ -1912,6 +1912,12 @@ class WalletManager: ObservableObject {
         guard wallets.isEmpty, !isUnlocked else { return }
         checkForExistingWallet()
         refreshWalletsNeedingRestore()
+        // Welcome showed meanwhile, and a PIN step of Create or Restore can
+        // have set the lock screen's PIN length. The stored wallets keep the
+        // length of their own PIN (`UnlockView`).
+        if !wallets.isEmpty, let length = keychain.getPinLength() {
+            UserDefaults.standard.set(length, forKey: "preferredPINLength")
+        }
     }
 
     // MARK: - Tor route

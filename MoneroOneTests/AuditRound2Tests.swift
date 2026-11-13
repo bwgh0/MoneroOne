@@ -878,9 +878,13 @@ final class SaveBeforeFirstUnlockTests: XCTestCase {
     private let shut = ProtectedData(keychainAnswers: { false }, defaultsAnswer: { false }, center: nil)
     /// A real mainnet address (the Monero general fund).
     private let realAddress = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
+    private var lengthBefore: Any?
+    private var keychainLengthBefore: Int?
 
     override func setUp() async throws {
         UserDefaults.standard.set(false, forKey: "isTestnet")
+        lengthBefore = UserDefaults.standard.object(forKey: "preferredPINLength")
+        keychainLengthBefore = KeychainStorage().getPinLength()
         WalletManager().deleteAllWallets()
     }
 
@@ -889,7 +893,22 @@ final class SaveBeforeFirstUnlockTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: listKey)
         }
         WalletManager().deleteAllWallets()
+        if let keychainLengthBefore { KeychainStorage().savePinLength(keychainLengthBefore) }
+        UserDefaults.standard.set(lengthBefore, forKey: "preferredPINLength")
         UserDefaults.standard.removeObject(forKey: "isTestnet")
+    }
+
+    /// A gate that is shut until `open` runs, as in a process that started
+    /// before the first unlock. When it opens, `manager` reads the stored
+    /// list again, as `WalletManager.init` arranges.
+    private func lateGate(for manager: WalletManager) -> (gate: ProtectedData, open: () -> Void) {
+        final class Unlocked { var yes = false }
+        let unlocked = Unlocked()
+        let gate = ProtectedData(keychainAnswers: { unlocked.yes }, defaultsAnswer: { unlocked.yes }, center: nil)
+        gate.whenAvailable { late in
+            if late { manager.reloadWalletListAfterFirstUnlock() }
+        }
+        return (gate, { unlocked.yes = true })
     }
 
     private func assertSaveFailed(_ error: Error, _ what: String, line: UInt = #line) {
@@ -952,6 +971,47 @@ final class SaveBeforeFirstUnlockTests: XCTestCase {
         XCTAssertEqual(WalletStore().loadWallets().map(\.name), ["W"])
         XCTAssertEqual(stale.wallets.map(\.name), ["W"], "the stored list loaded")
         XCTAssertTrue(stale.hasWallet)
+    }
+
+    /// R-IG2: the stored wallets have a 4-digit PIN (from an older version).
+    /// Welcome showed, and the PIN step of Create set the lock screen's PIN
+    /// length to 6. The stored list loads at the save, and the PIN screen
+    /// shows: it must ask for the 4 digits of the stored PIN.
+    func testTheLockScreenTakesTheStoredPinLengthWhenTheStoredListLoads() throws {
+        let stale = WalletManager()
+        let words = stale.generatePolyseed()
+        try WalletManager().addWallet(name: "W", mnemonic: stale.generatePolyseed(), pin: "1234")
+        KeychainStorage().savePinLength(4)
+        XCTAssertTrue(stale.wallets.isEmpty, "the test did not leave the list in memory empty")
+        let (gate, open) = lateGate(for: stale)
+        stale.saveGate = gate
+        // The PIN step of Create.
+        UserDefaults.standard.set(6, forKey: "preferredPINLength")
+        open()
+
+        XCTAssertThrowsError(try stale.addWallet(name: "Create", mnemonic: words, pin: pin)) {
+            assertSaveFailed($0, "create")
+        }
+        XCTAssertEqual(stale.wallets.map(\.name), ["W"], "the stored list loaded")
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: "preferredPINLength"), 4, "the PIN screen asks for a PIN length that the stored wallets do not have")
+        XCTAssertEqual(KeychainStorage().getPinLength(), 4)
+    }
+
+    /// No wallet is stored (a Remove All can leave the PIN length of the
+    /// old wallets in the Keychain). The stores open late, at the save of a
+    /// new first wallet with a 6-digit PIN: the lock screen keeps 6.
+    func testANewFirstWalletKeepsItsPinLengthWhenTheStoresOpenLate() throws {
+        let manager = WalletManager()
+        KeychainStorage().savePinLength(4)
+        let (gate, open) = lateGate(for: manager)
+        manager.saveGate = gate
+        // The PIN step of Create.
+        UserDefaults.standard.set(6, forKey: "preferredPINLength")
+        open()
+
+        try manager.addWallet(name: "New", mnemonic: manager.generatePolyseed(), pin: pin)
+        XCTAssertEqual(manager.wallets.map(\.name), ["New"])
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: "preferredPINLength"), 6)
     }
 
     /// Stored list data that does not decode is never replaced: it can

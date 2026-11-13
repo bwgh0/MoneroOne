@@ -229,9 +229,13 @@ class WalletManager: ObservableObject {
     }
 
     /// The text for a failed send that may have reached the network
-    /// (``sendLeftNothingOnNetwork(_:)`` is false).
+    /// (``sendLeftNothingOnNetwork(_:)`` is false). "Partly sent" only when
+    /// the node refused the rest of a split send. When the answer for the
+    /// rest was lost, the rest may have gone out too: status unknown.
     nonisolated static func sendMayHaveSentMessage(_ error: Error) -> String {
-        if let coreError = error as? MoneroCoreError, coreError.isPartialCommit { return sendPartlySentMessage }
+        if let coreError = error as? MoneroCoreError, coreError.isPartialCommit, coreError.partialCommitWasRefused {
+            return sendPartlySentMessage
+        }
         return sendStatusUnknownMessage
     }
 

@@ -362,6 +362,7 @@ struct AddCustomNodeView: View {
     private var isValid: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty &&
         !url.trimmingCharacters(in: .whitespaces).isEmpty &&
+        NodeManager.hasValidPort(nodeURL: url) &&
         !isListed
     }
 
@@ -448,6 +449,7 @@ struct EditCustomNodeView: View {
     private var isValid: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty &&
         !url.trimmingCharacters(in: .whitespaces).isEmpty &&
+        NodeManager.hasValidPort(nodeURL: url) &&
         !isListed
     }
 

@@ -452,6 +452,30 @@ class NodeManager: ObservableObject {
         return scheme + authority[..<hostStart] + authority[hostStart...].lowercased() + path
     }
 
+    /// False when a node URL names a port that is not 1 to 65535. A URL
+    /// with no port is valid (the default port is used). The port is read
+    /// from the text: `URL.port` gives a number above 65535 as it is, and
+    /// nil for one that does not fit an Int.
+    nonisolated static func hasValidPort(nodeURL: String) -> Bool {
+        var rest = Substring(nodeURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let separator = rest.range(of: "://") {
+            rest = rest[separator.upperBound...]
+        }
+        var authority = rest.prefix { !"/?#".contains($0) }
+        if let at = authority.lastIndex(of: "@") {
+            authority = authority[authority.index(after: at)...]
+        }
+        // An IPv6 host is in brackets, and has colons of its own.
+        if let bracket = authority.lastIndex(of: "]") {
+            authority = authority[authority.index(after: bracket)...]
+        }
+        guard let colon = authority.lastIndex(of: ":") else { return true }
+        let port = authority[authority.index(after: colon)...]
+        guard !port.isEmpty else { return true }
+        guard port.allSatisfy(\.isASCII), port.allSatisfy(\.isNumber), let number = Int(port) else { return false }
+        return (1...65535).contains(number)
+    }
+
     func selectNode(_ node: MoneroNode) {
         selectedNode = node
         UserDefaults.standard.set(node.url, forKey: selectedNodeKey)
@@ -848,7 +872,8 @@ class NodeManager: ObservableObject {
         }
     }
 
-    private func measureLatency(for node: MoneroNode) async -> Int? {
+    /// Internal for tests.
+    func measureLatency(for node: MoneroNode) async -> Int? {
         #if DEBUG
         NSLog("[Latency] Starting measurement for %@: %@", node.name, node.url)
         #endif
@@ -861,7 +886,13 @@ class NodeManager: ObservableObject {
             return nil
         }
 
-        let port = url.port ?? 18081
+        // A saved URL can name a port that is no port (180891, a typo of
+        // 18089): it gets no check. The cast of such a number trapped.
+        guard Self.hasValidPort(nodeURL: node.url),
+              let portNumber = UInt16(exactly: url.port ?? 18081), portNumber > 0,
+              let port = NWEndpoint.Port(rawValue: portNumber) else {
+            return nil
+        }
         let usesTLS = url.scheme == "https"
 
         // With Tor on, the probe goes through the proxy, so the number is the
@@ -870,7 +901,7 @@ class NodeManager: ObservableObject {
         let route = TorNetwork.currentRoute()
         guard route != .blocked, !TorNetwork.blocksTarget(host: host, on: route) else { return nil }
 
-        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: UInt16(port)))
+        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: port)
 
         let parameters: NWParameters
         if usesTLS {
@@ -1018,7 +1049,7 @@ enum NodeLoginProbe {
             return .inconclusive
         }
         let portNumber = parsed.port ?? 18081
-        guard (1...65535).contains(portNumber),
+        guard NodeManager.hasValidPort(nodeURL: url), (1...65535).contains(portNumber),
               let port = NWEndpoint.Port(rawValue: UInt16(portNumber)) else {
             return .inconclusive
         }
@@ -1113,6 +1144,8 @@ private final class NodeLoginExchange: @unchecked Sendable {
 
     /// A reply head longer than this is not from monerod.
     private static let maxHeadLength = 32 * 1024
+    /// The longest 401 body the check reads past (monerod's is about 100 bytes).
+    private static let maxBodyLength = 32 * 1024
 
     init(connection: NWConnection, hostHeader: String, credentials: NodeCredentials) {
         self.connection = connection
@@ -1218,7 +1251,9 @@ private final class NodeLoginExchange: @unchecked Sendable {
             // The answer has to go on this connection, after the whole body.
             guard !headers.contains(where: { $0.name == "connection" && $0.value.lowercased().contains("close") }),
                   let length = headers.first(where: { $0.name == "content-length" }).flatMap({ Int($0.value) }),
-                  length >= 0 else {
+                  (0...Self.maxBodyLength).contains(length) else {
+                // Also a length that is no length: the sum below trapped on
+                // Int.max, and a 401 page is small.
                 finish(.inconclusive)
                 return true
             }

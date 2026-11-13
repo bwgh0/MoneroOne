@@ -879,6 +879,48 @@ final class NodeDuplicateURLTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
     }
 
+    // MARK: Port out of range
+
+    func testANodeURLWithAPortOutOfRangeIsNotValid() {
+        for url in ["http://example.com:180891", "http://example.com:99999", "https://example.com:65536", "http://example.com:0",
+                    "http://example.com:99999999999999999999999", "http://user:pw@example.com:70000/path", "http://[::1]:70000",
+                    "example.com:99999", "http://example.com:18a", "http://example.com:-1", " http://example.com:180891 "] {
+            XCTAssertFalse(NodeManager.hasValidPort(nodeURL: url), url)
+        }
+        for url in ["http://example.com:18089", "https://example.com:443", "http://example.com:65535", "http://example.com:1",
+                    "https://example.com", "http://example.com/", "http://example.com:", "http://user:pw@example.com:18081/path",
+                    "http://us:er:pw@example.com", "http://[::1]:18081", "http://[::1]", "abcdef.onion:18081",
+                    "http://example.com/a:99999", " https://node.example.com:18089/ "] + NodeManager.defaultNodes.map(\.url) {
+            XCTAssertTrue(NodeManager.hasValidPort(nodeURL: url), url)
+        }
+    }
+
+    /// A saved node whose port is above 65535 (a typo of 18089) made the
+    /// latency check trap at each open of Remote Node. It gets no check.
+    @MainActor
+    func testLatencyOfASavedNodeWithAPortOutOfRangeIsNilWithNoTrap() async {
+        // Tor off: on a blocked route the check ends before it reads the port.
+        let key = TorNetwork.enabledKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        let savedLive = TorNetwork.liveProxy
+        addTeardownBlock {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            TorNetwork.setLiveProxy(savedLive)
+        }
+        UserDefaults.standard.set(false, forKey: key)
+        TorNetwork.setLiveProxy(nil)
+        XCTAssertEqual(TorNetwork.currentRoute(), .direct)
+        for url in ["http://example.com:180891", "http://example.com:99999", "http://example.com:0",
+                    "http://example.com:99999999999999999999999"] {
+            let latency = await NodeManager(keychain: fake.keychain).measureLatency(for: MoneroNode(name: "Typo", url: url))
+            XCTAssertNil(latency, url)
+        }
+    }
+
     func testNormalizedURL() {
         XCTAssertEqual(NodeManager.normalizedURL("  HTTPS://Node.Example.COM:18089/ \n"), "https://node.example.com:18089")
         XCTAssertEqual(NodeManager.normalizedURL("http://node.example.com:18081//"), "http://node.example.com:18081")
@@ -3145,20 +3187,26 @@ final class SwitchHistoryTests: XCTestCase {
     private let linkAddress = "44brnfse17hd22wHkBmwXh7wBsXwGKV3y4FXgGCPkipADWbjEv4eQMpY3G7gYg7s1H6aAWdbTXJjR1yvUuHbk3uqLyd5rSw"
     private let torProxy = "127.0.0.1:9150"
 
+    private var torRouteSaved = false
+
     /// Sets the Tor route, and puts the old one back after the test. Nil
     /// is Tor off. `notReadyProxyText` is Tor on with tor not ready. A
     /// `host:port` is Tor on with tor ready there.
     private func setTorRoute(_ text: String?) {
         let key = TorNetwork.enabledKey
-        let saved = UserDefaults.standard.object(forKey: key)
-        let savedLive = TorNetwork.liveProxy
-        addTeardownBlock {
-            if let saved {
-                UserDefaults.standard.set(saved, forKey: key)
-            } else {
-                UserDefaults.standard.removeObject(forKey: key)
+        // One restore for each test, of the route from before the test.
+        if !torRouteSaved {
+            torRouteSaved = true
+            let saved = UserDefaults.standard.object(forKey: key)
+            let savedLive = TorNetwork.liveProxy
+            addTeardownBlock {
+                if let saved {
+                    UserDefaults.standard.set(saved, forKey: key)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: key)
+                }
+                TorNetwork.setLiveProxy(savedLive)
             }
-            TorNetwork.setLiveProxy(savedLive)
         }
         UserDefaults.standard.set(text != nil, forKey: key)
         TorNetwork.setLiveProxy(text.flatMap { TorNetwork.parseProxy($0) })
@@ -3627,6 +3675,24 @@ final class NodeLoginProbeTests: XCTestCase {
         XCTAssertEqual(result, .accepted)
         XCTAssertEqual(node.connectionCount, 1, "The answer to the challenge goes on the same connection")
         XCTAssertEqual(node.states.first?["requests"], "xx")
+    }
+
+    /// A 401 whose Content-Length does not fit made the check add past
+    /// Int.max and trap. Such a reply is no answer.
+    func testA401WithAContentLengthOutOfRangeIsInconclusive() async throws {
+        for length in ["\(Int.max)", "1000000"] {
+            let node = try await start { session in
+                guard session.input.range(of: Data("\r\n\r\n".utf8)) != nil else { return nil }
+                session.input.removeAll()
+                let lines = ["HTTP/1.1 401 Unauthorized", "Content-Length: \(length)",
+                             "WWW-authenticate: Digest qop=\"auth\",algorithm=MD5,realm=\"monero-rpc\",nonce=\"n1\",stale=false"]
+                return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+            }
+            let started = Date()
+            let result = await check(node, NodeCredentials(login: "kc", password: "right"))
+            XCTAssertEqual(result, .inconclusive, length)
+            XCTAssertLessThan(Date().timeIntervalSince(started), 3, "The check ends at the reply, not at its time limit: \(length)")
+        }
     }
 
     func testWrongPasswordIsRejected() async throws {

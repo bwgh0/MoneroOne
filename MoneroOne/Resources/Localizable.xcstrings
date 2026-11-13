@@ -70406,6 +70406,107 @@
         }
       }
     },
+    "Part of this payment was sent. Check your transactions before you send again." : {
+      "comment" : "Send flow: a payment that needed several transactions, and only some of them went out before the send failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Teil dieser Zahlung wurde gesendet. Prüfe deine Transaktionen, bevor du erneut sendest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Part of this payment was sent. Check your transactions before you send again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se envió parte de este pago. Revisa tus transacciones antes de volver a enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de ce paiement a été envoyée. Vérifiez vos transactions avant d’envoyer à nouveau."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte di questo pagamento è stata inviata. Controlla le tue transazioni prima di inviare di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この支払いの一部は送信されました。もう一度送信する前に、トランザクションを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 결제의 일부가 전송되었습니다. 다시 보내기 전에 거래를 확인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een deel van deze betaling is verzonden. Controleer je transacties voordat je opnieuw verstuurt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Część tej płatności została wysłana. Sprawdź swoje transakcje, zanim wyślesz ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parte deste pagamento foi enviada. Verifique suas transações antes de enviar novamente."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O parte din această plată a fost trimisă. Verifică tranzacțiile înainte să trimiți din nou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часть этого платежа отправлена. Проверьте свои транзакции, прежде чем отправлять снова."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ödemenin bir kısmı gönderildi. Yeniden göndermeden önce işlemlerinizi kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Частину цього платежу надіслано. Перевірте свої транзакції, перш ніж надсилати знову."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这笔付款的一部分已发送。再次发送前，请先查看你的交易。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這筆付款的一部分已傳送。再次傳送前，請先查看你的交易。"
+          }
+        }
+      }
+    },
     "Passphrase" : {
       "localizations" : {
         "de" : {

@@ -220,6 +220,26 @@ class WalletManager: ObservableObject {
                comment: "Send flow: a send that failed but may have reached the network. History = the wallet's transaction list")
     }
 
+    /// The text after a send of several transactions that stopped after a
+    /// part of them went out. Same screen as status unknown: no retry.
+    nonisolated static var sendPartlySentMessage: String {
+        String(localized: "Part of this payment was sent. Check your transactions before you send again.",
+               comment: "Send flow: a payment that needed several transactions, and only some of them went out before the send failed")
+    }
+
+    /// The text for a failed send that may have reached the network
+    /// (``sendLeftNothingOnNetwork(_:)`` is false).
+    nonisolated static func sendMayHaveSentMessage(_ error: Error) -> String {
+        if let coreError = error as? MoneroCoreError, coreError.isPartialCommit { return sendPartlySentMessage }
+        return sendStatusUnknownMessage
+    }
+
+    /// The same for Send after the hardware sheet closed: the sheet's text
+    /// when it says a part went out, else the status-unknown text.
+    nonisolated static func sendMayHaveSentMessage(sheetMessage: String) -> String {
+        sheetMessage == sendPartlySentMessage ? sheetMessage : sendStatusUnknownMessage
+    }
+
     /// wallet2's commit error for a transaction the node answered and
     /// refused (`tx_rejected` or `daemon_busy`): nothing went out. A lost
     /// connection or an unknown error may hide a broadcast that went
@@ -1113,9 +1133,10 @@ class WalletManager: ObservableObject {
     }
 
     /// The hardware sheet's text for a failed send: the status-unknown text
-    /// when the send may have reached the network.
+    /// (or the text for a part that went out) when the send may have
+    /// reached the network.
     nonisolated static func hardwareSendFailureMessage(_ error: Error, walletError: String) -> String {
-        guard sendLeftNothingOnNetwork(error) else { return sendStatusUnknownMessage }
+        guard sendLeftNothingOnNetwork(error) else { return sendMayHaveSentMessage(error) }
         return String(localized: "Send failed: \(walletError.isEmpty ? error.localizedDescription : walletError)")
     }
 

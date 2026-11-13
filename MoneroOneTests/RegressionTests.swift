@@ -2862,14 +2862,38 @@ final class SendStatusUnknownTests: XCTestCase {
     }
 
     /// MoneroKit's commit error when some transactions of a several-
-    /// transaction send went out before it stopped: the same screen and
-    /// text as any send that may have gone out, whatever refused the rest.
-    func testASeveralTransactionSendThatStopsPartwayIsStatusUnknown() {
+    /// transaction send went out before it stopped: the same screen as any
+    /// send that may have gone out (no retry), and a text that says a part
+    /// went out (IG3), whatever refused the rest.
+    func testASeveralTransactionSendThatStopsPartwaySaysAPartWasSent() {
         for message in ["1 of 2 transactions went out, then the send stopped",
                         "2 of 3 transactions went out, then the send stopped"] {
             let partial = MoneroCoreError.transactionCommitFailed(message)
             XCTAssertFalse(WalletManager.sendLeftNothingOnNetwork(partial), message)
-            XCTAssertEqual(WalletManager.hardwareSendFailureMessage(partial, walletError: message), WalletManager.sendStatusUnknownMessage)
+            XCTAssertEqual(WalletManager.sendMayHaveSentMessage(partial), WalletManager.sendPartlySentMessage)
+            XCTAssertEqual(WalletManager.hardwareSendFailureMessage(partial, walletError: message), WalletManager.sendPartlySentMessage)
+        }
+        XCTAssertNotEqual(WalletManager.sendPartlySentMessage, WalletManager.sendStatusUnknownMessage)
+        let lost = MoneroCoreError.transactionCommitFailed("no connection to daemon. Please make sure daemon is running.")
+        XCTAssertEqual(WalletManager.sendMayHaveSentMessage(lost), WalletManager.sendStatusUnknownMessage)
+        XCTAssertEqual(WalletManager.sendMayHaveSentMessage(URLError(.timedOut)), WalletManager.sendStatusUnknownMessage)
+
+        // Send, after the hardware sheet closed: the sheet's text when it
+        // says a part went out, else the status-unknown text.
+        XCTAssertEqual(WalletManager.sendMayHaveSentMessage(sheetMessage: WalletManager.sendPartlySentMessage), WalletManager.sendPartlySentMessage)
+        XCTAssertEqual(WalletManager.sendMayHaveSentMessage(sheetMessage: "Send failed: x"), WalletManager.sendStatusUnknownMessage)
+
+        let partlySent = SendFlowPhase.error(message: WalletManager.sendPartlySentMessage, mayHaveSent: true)
+        XCTAssertFalse(SendStatusStep.offersRetry(partlySent, canRetry: true), "A second send could pay the sent part twice")
+    }
+
+    func testThePartlySentTextIsInEveryAppLanguage() throws {
+        let key = "Part of this payment was sent. Check your transactions before you send again."
+        for language in ["de", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt-BR", "ro", "ru", "tr", "uk", "zh-Hans", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"), language)
+            let text = try XCTUnwrap(Bundle(path: path)).localizedString(forKey: key, value: nil, table: nil)
+            XCTAssertNotEqual(text, key, language)
+            XCTAssertFalse(text.isEmpty, language)
         }
     }
 

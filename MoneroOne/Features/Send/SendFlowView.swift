@@ -404,7 +404,7 @@ struct SendFlowView: View {
                     // The send may have reached the network: no way back to
                     // Confirm, where a second send could pay twice.
                     if mayHaveSent {
-                        showStatusUnknown()
+                        showStatusUnknown(message: WalletManager.sendMayHaveSentMessage(sheetMessage: message))
                         return
                     }
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
@@ -1007,7 +1007,7 @@ struct SendFlowView: View {
                 // A lost or late node answer can hide a send that went out.
                 guard WalletManager.sendLeftNothingOnNetwork(error) else {
                     preparedSend = nil
-                    showStatusUnknown()
+                    showStatusUnknown(message: WalletManager.sendMayHaveSentMessage(error))
                     HapticFeedback.shared.error()
                     return
                 }
@@ -1023,9 +1023,9 @@ struct SendFlowView: View {
     /// A send that failed but may have reached the network: the status
     /// screen says so and offers no retry. The wallet refreshes, so History
     /// shows the send if the node took it.
-    private func showStatusUnknown() {
+    private func showStatusUnknown(message: String = WalletManager.sendStatusUnknownMessage) {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            phase = .error(message: WalletManager.sendStatusUnknownMessage, mayHaveSent: true)
+            phase = .error(message: message, mayHaveSent: true)
         }
         Task { await walletManager.refresh() }
     }

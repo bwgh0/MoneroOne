@@ -1576,6 +1576,9 @@ class WalletManager: ObservableObject {
         // they run here, at once.
         ProtectedData.shared.whenAvailable { [weak self] late in
             guard let self else { return }
+            // A Change PIN that a process kill cut off: finish it before
+            // the lock screen asks for a PIN.
+            self.keychain.settlePinChange()
             if late { self.reloadWalletListAfterFirstUnlock() }
             self.cleanOrphanedWalletCaches()
             // After the sweep: re-key the wallet files that are left, in the
@@ -4734,11 +4737,17 @@ class WalletManager: ObservableObject {
     /// re-encrypted through their view-key slot — the previous seed-only
     /// loop hit `invalidPin` on those entries and aborted the whole PIN
     /// change, leaving mixed installs unable to rotate.
+    ///
+    /// Every wallet ends on the new PIN or every wallet stays on the old
+    /// one, also when the process dies in the middle: see
+    /// `KeychainStorage.commitPinChange`. The PIN length and the Face ID
+    /// item change with the wallets.
     func reencryptAllWallets(oldPin: String, newPin: String) throws {
-        var seeds: [(UUID, String, String?)] = []
-        var viewOnlyKeys: [(UUID, String, String)] = []
-        // Wallets that need restore have no keys to re-encrypt. A later
-        // restore saves them under the PIN in use then.
+        // Every wallet's keys, read with the old PIN and sealed under the
+        // new one. Nothing is stored yet. Wallets that need restore have no
+        // keys to re-encrypt. A later restore saves them under the PIN in
+        // use then.
+        var changes: [KeychainStorage.WalletItems] = []
         for wallet in wallets where !walletsNeedingRestore.contains(wallet.id) {
             switch wallet.source {
             case .seed:
@@ -4747,43 +4756,20 @@ class WalletManager: ObservableObject {
                 }
                 // The words a passphrase wallet's user wrote down.
                 let displaySeed = try keychain.getDisplaySeed(pin: oldPin, walletId: wallet.id)
-                seeds.append((wallet.id, seed, displaySeed))
+                changes.append(try keychain.seedItems(seed, displaySeed: displaySeed, pin: newPin, walletId: wallet.id))
             case .viewOnly, .hardware:
                 guard let keys = try keychain.getViewOnly(pin: oldPin, walletId: wallet.id) else {
                     throw WalletError.invalidPin
                 }
-                viewOnlyKeys.append((wallet.id, keys.address, keys.viewKey))
+                changes.append(try keychain.viewOnlyItems(address: keys.address, viewKey: keys.viewKey, pin: newPin, walletId: wallet.id))
             }
         }
 
-        // Each wallet's items as stored now. A failed write puts back every
-        // wallet changed so far, so the change ends with every wallet on the
-        // new PIN or every wallet on the old one. Each save checks its own
-        // copy under the new PIN before it removes anything.
-        let snapshots = try (seeds.map(\.0) + viewOnlyKeys.map(\.0)).map {
-            try keychain.snapshotWalletItems(walletId: $0)
-        }
-        var changed = 0
-        do {
-            for (walletId, seed, displaySeed) in seeds {
-                changed += 1
-                try keychain.saveSeed(seed, pin: newPin, walletId: walletId, displaySeed: displaySeed)
-            }
-            for (walletId, address, viewKey) in viewOnlyKeys {
-                changed += 1
-                try keychain.saveViewOnly(address: address, viewKey: viewKey, pin: newPin, walletId: walletId)
-            }
-        } catch {
-            for snapshot in snapshots.prefix(changed) {
-                keychain.restoreWalletItems(snapshot)
-            }
-            throw error
-        }
-
+        try keychain.commitPinChange(changes, newPin: newPin)
         currentPin = newPin
     }
 
-    /// Change PIN: every wallet on `newPin`, then the PIN length and the
+    /// Change PIN: every wallet on `newPin`, with the PIN length and the
     /// Face ID unlock item. It throws only when the wallets stay on the old
     /// PIN. When the Face ID item cannot take the new PIN, Face ID unlock
     /// turns off (the user turns it on again in Security): the PIN did
@@ -4791,13 +4777,6 @@ class WalletManager: ObservableObject {
     /// lockout at each Face ID unlock.
     func changePIN(from oldPin: String, to newPin: String) throws {
         try reencryptAllWallets(oldPin: oldPin, newPin: newPin)
-        keychain.savePinLength(newPin.count)
-        guard hasBiometricPinStored else { return }
-        do {
-            try enableBiometricUnlock(pin: newPin)
-        } catch {
-            disableBiometricUnlock()
-        }
     }
 
     /// The restore check for the seed step (a wallet is being added), before

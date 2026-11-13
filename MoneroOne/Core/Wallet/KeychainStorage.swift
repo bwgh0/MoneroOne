@@ -619,6 +619,7 @@ class KeychainStorage {
         deleteBiometricPin()
 #if DEBUG
         if Self.failWriteForTesting?(biometricPinKey) == true { throw KeychainError.saveFailed }
+        guard Self.writeAllowedForTesting() else { throw KeychainError.saveFailed }
 #endif
 
         // Create access control requiring biometric authentication
@@ -699,6 +700,21 @@ class KeychainStorage {
     /// failed write puts every item back as it was and throws, and the new
     /// copy must decrypt to the same words before anything is removed.
     func saveSeed(_ seed: String, pin: String, walletId: UUID, displaySeed: String? = nil) throws {
+        settlePinChange()
+        let (new, key) = try sealSeedItems(seed, displaySeed: displaySeed, pin: pin, walletId: walletId)
+        let prefix = new.prefix
+
+        try replaceWalletItems(prefix: prefix, with: new.items, removing: new.removing) {
+            self.open(self.getKeychainData(account: "\(prefix).seed"), key: key) == seed
+                && (displaySeed == nil || self.open(self.getKeychainData(account: "\(prefix).displayseed"), key: key) == displaySeed)
+        }
+
+        resetFailedAttempts()
+    }
+
+    /// The items a seed wallet holds under `pin`, sealed with a new salt,
+    /// and their key. Nothing is stored here.
+    private func sealSeedItems(_ seed: String, displaySeed: String?, pin: String, walletId: UUID) throws -> (WalletItems, SymmetricKey) {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
         guard let salt = generateSalt() else { throw KeychainError.encryptionFailed }
         let pinHash = hashPin(pin, salt: salt)
@@ -714,13 +730,7 @@ class KeychainStorage {
             }
             items["displayseed"] = data
         }
-
-        try replaceWalletItems(prefix: prefix, with: items, removing: displaySeed == nil ? ["displayseed"] : []) {
-            self.open(self.getKeychainData(account: "\(prefix).seed"), key: key) == seed
-                && (displaySeed == nil || self.open(self.getKeychainData(account: "\(prefix).displayseed"), key: key) == displaySeed)
-        }
-
-        resetFailedAttempts()
+        return (WalletItems(prefix: prefix, items: items, removing: displaySeed == nil ? ["displayseed"] : []), key)
     }
 
     /// Retrieve seed for a specific wallet
@@ -738,6 +748,7 @@ class KeychainStorage {
     }
 
     private func getSeedItem(suffix: String, pin: String, walletId: UUID) throws -> String? {
+        settlePinChange()
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
 
         // A missing verifier or salt is a missing key, not a wrong PIN: it
@@ -795,6 +806,21 @@ class KeychainStorage {
     /// flow is identical regardless of wallet source.
     /// Writes in place and checks the copy, as `saveSeed` does.
     func saveViewOnly(address: String, viewKey: String, pin: String, walletId: UUID) throws {
+        settlePinChange()
+        let (new, key, payloadString) = try sealViewOnlyItems(address: address, viewKey: viewKey, pin: pin, walletId: walletId)
+        let prefix = new.prefix
+
+        // A stale seed must not share these slots: it goes after the check.
+        try replaceWalletItems(prefix: prefix, with: new.items, removing: new.removing) {
+            self.open(self.getKeychainData(account: "\(prefix).viewonly"), key: key) == payloadString
+        }
+
+        resetFailedAttempts()
+    }
+
+    /// The items a view-only or hardware wallet holds under `pin`, sealed
+    /// with a new salt, their key and the sealed text. Nothing is stored.
+    private func sealViewOnlyItems(address: String, viewKey: String, pin: String, walletId: UUID) throws -> (WalletItems, SymmetricKey, String) {
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
         guard let salt = generateSalt() else { throw KeychainError.encryptionFailed }
         let pinHash = hashPin(pin, salt: salt)
@@ -808,17 +834,12 @@ class KeychainStorage {
         else {
             throw KeychainError.encryptionFailed
         }
-
-        // A stale seed must not share these slots: it goes after the check.
-        try replaceWalletItems(prefix: prefix, with: ["viewonly": encrypted, "pinhash": pinHash, "salt": salt],
-                               removing: ["seed", "displayseed"]) {
-            self.open(self.getKeychainData(account: "\(prefix).viewonly"), key: key) == payloadString
-        }
-
-        resetFailedAttempts()
+        let items = ["viewonly": encrypted, "pinhash": pinHash, "salt": salt]
+        return (WalletItems(prefix: prefix, items: items, removing: ["seed", "displayseed"]), key, payloadString)
     }
 
     func getViewOnly(pin: String, walletId: UUID) throws -> (address: String, viewKey: String)? {
+        settlePinChange()
         let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
 
         // Same rule as `getSeed(pin:walletId:)`: missing keys never count
@@ -1146,7 +1167,8 @@ class KeychainStorage {
     /// Throws when an item cannot be read (for example a locked keychain):
     /// a snapshot that missed an item would delete it on restore.
     func snapshotWalletItems(walletId: UUID) throws -> WalletItemsSnapshot {
-        try snapshotWalletItems(prefix: "one.monero.MoneroOne.wallet.\(walletId.uuidString)")
+        settlePinChange()
+        return try snapshotWalletItems(prefix: "one.monero.MoneroOne.wallet.\(walletId.uuidString)")
     }
 
     private func snapshotWalletItems(prefix: String) throws -> WalletItemsSnapshot {
@@ -1214,16 +1236,254 @@ class KeychainStorage {
         }
     }
 
+    // MARK: - PIN change
+
+    /// A wallet's complete item set under a PIN, sealed and not yet stored.
+    struct WalletItems {
+        fileprivate let prefix: String
+        fileprivate let items: [String: Data]
+        /// Items of another wallet kind that must not stay beside the set.
+        fileprivate let removing: [String]
+    }
+
+    /// The items `saveSeed` stores for this wallet under `pin`, for
+    /// `commitPinChange`. Nothing is stored here. The sealed copy must open
+    /// to the same words.
+    func seedItems(_ seed: String, displaySeed: String?, pin: String, walletId: UUID) throws -> WalletItems {
+        let (new, key) = try sealSeedItems(seed, displaySeed: displaySeed, pin: pin, walletId: walletId)
+        guard open(new.items["seed"], key: key) == seed,
+              displaySeed == nil || open(new.items["displayseed"], key: key) == displaySeed else {
+            throw KeychainError.encryptionFailed
+        }
+        return new
+    }
+
+    /// The items `saveViewOnly` stores for this wallet under `pin`, for
+    /// `commitPinChange`. Nothing is stored here.
+    func viewOnlyItems(address: String, viewKey: String, pin: String, walletId: UUID) throws -> WalletItems {
+        let (new, key, payload) = try sealViewOnlyItems(address: address, viewKey: viewKey, pin: pin, walletId: walletId)
+        guard open(new.items["viewonly"], key: key) == payload else { throw KeychainError.encryptionFailed }
+        return new
+    }
+
+    /// A PIN change that is decided and not yet finished: every wallet's
+    /// complete new item set and the new PIN length, in one Keychain item.
+    /// It holds what the wallet items hold (sealed keys, PIN check values,
+    /// salts), never a PIN and never plain words.
+    private struct PendingPinChange: Codable {
+        struct Wallet: Codable {
+            let prefix: String
+            let items: [String: Data]
+            let removing: [String]
+        }
+        let pinLength: Int
+        let wallets: [Wallet]
+    }
+
+    private static let walletAccountPrefix = "one.monero.MoneroOne.wallet."
+    private static let pendingPinChangeAccount = "one.monero.MoneroOne.wallet.pinchange"
+    /// One PIN change, or one `settlePinChange`, at a time in the process.
+    private static let pinChangeLock = NSRecursiveLock()
+    /// True once this process saw the Keychain with no change left open.
+    nonisolated(unsafe) private static var pinChangeSettled = false
+
+    /// Change PIN in the Keychain: every wallet in `changes` goes to its new
+    /// items or none does, also when the process dies at any point.
+    ///
+    /// First one Keychain item is stored with every wallet's new items and
+    /// the new PIN length. That is one Keychain transaction, and it decides
+    /// the change: a kill before it leaves every wallet on the old PIN, and
+    /// after a kill behind it `settlePinChange` writes the new items again
+    /// at the next launch. Then come the wallet items, the PIN length and
+    /// the Face ID item, and last that one item goes.
+    ///
+    /// A write that fails puts every wallet back on the old PIN and throws.
+    /// (When neither the new items nor the old ones can be written, it
+    /// throws and the change finishes at the next launch.)
+    func commitPinChange(_ changes: [WalletItems], newPin: String) throws {
+        Self.pinChangeLock.lock()
+        defer { Self.pinChangeLock.unlock() }
+        // A change that was cut off comes first. While it cannot be
+        // finished, no other change starts over it.
+        guard settlePinChange() else { throw KeychainError.saveFailed }
+        let snapshots = try changes.map { try snapshotWalletItems(prefix: $0.prefix) }
+        let pending = try JSONEncoder().encode(PendingPinChange(
+            pinLength: newPin.count,
+            wallets: changes.map { .init(prefix: $0.prefix, items: $0.items, removing: $0.removing) }
+        ))
+
+        Self.pinChangeSettled = false
+        do {
+            try upsertKeychainItem(account: Self.pendingPinChangeAccount, data: pending)
+            guard getKeychainData(account: Self.pendingPinChangeAccount) == pending else { throw KeychainError.saveFailed }
+        } catch {
+            // No wallet item changed yet.
+            Self.pinChangeSettled = (try? deleteKeychainItemChecked(account: Self.pendingPinChangeAccount)) != nil
+            throw error
+        }
+
+        var touched = 0
+        do {
+            for change in changes {
+                touched += 1
+                try applyWalletItems(change)
+            }
+        } catch {
+            // Put the wallets back while the stored change still stands (a
+            // kill now still ends with every wallet on the new PIN), then
+            // remove it. When a wallet cannot go back, it stays, and the
+            // change finishes at the next launch.
+            let restored = snapshots.prefix(touched).map { restoreWalletItems($0) }.allSatisfy { $0 }
+            if restored {
+                Self.pinChangeSettled = (try? deleteKeychainItemChecked(account: Self.pendingPinChangeAccount)) != nil
+            }
+            throw error
+        }
+
+        Self.pinChangeSettled = finishPinChange(length: newPin.count, biometricPin: newPin)
+        resetFailedAttempts()
+    }
+
+    /// Finishes a PIN change that a process kill cut off: writes every
+    /// wallet's new items again from the stored change, then the PIN length,
+    /// and removes the stored change. Face ID unlock turns off, because the
+    /// new PIN is not known here (the user turns it on again in Security).
+    /// Runs at launch and before a wallet's items are read or saved.
+    /// True when no change is open.
+    @discardableResult
+    func settlePinChange() -> Bool {
+        Self.pinChangeLock.lock()
+        defer { Self.pinChangeLock.unlock() }
+        if Self.pinChangeSettled { return true }
+        // Before the first unlock the Keychain answers nothing: ask later.
+        guard ProtectedData.keychainProbe() else { return false }
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: Self.pendingPinChangeAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        switch SecItemCopyMatching(query as CFDictionary, &result) {
+        case errSecItemNotFound:
+            Self.pinChangeSettled = true
+        case errSecSuccess:
+            guard let data = result as? Data else { return false }
+            guard let pending = try? JSONDecoder().decode(PendingPinChange.self, from: data) else {
+                // Not a change this app stored: there is nothing to write.
+                Self.pinChangeSettled = (try? deleteKeychainItemChecked(account: Self.pendingPinChangeAccount)) != nil
+                return Self.pinChangeSettled
+            }
+            do {
+                for wallet in pending.wallets where Self.isWalletPrefix(wallet.prefix) {
+                    // A wallet that was removed since gets no items back.
+                    guard !itemIsMissing(account: "\(wallet.prefix).pinhash") else { continue }
+                    try applyWalletItems(WalletItems(prefix: wallet.prefix, items: wallet.items, removing: wallet.removing))
+                }
+            } catch {
+                // The stored change stays: the next read or launch tries again.
+                return false
+            }
+            NSLog("[Keychain] finished a PIN change that was cut off")
+            Self.pinChangeSettled = finishPinChange(length: pending.pinLength, biometricPin: nil)
+        default:
+            break
+        }
+        return Self.pinChangeSettled
+    }
+
+    private static func isWalletPrefix(_ prefix: String) -> Bool {
+        prefix.hasPrefix(walletAccountPrefix) && UUID(uuidString: String(prefix.dropFirst(walletAccountPrefix.count))) != nil
+    }
+
+    /// Writes a wallet's new items in place, each one read back, in the
+    /// order `replaceWalletItems` uses, then removes the `removing` items.
+    /// Writing the same set twice changes nothing.
+    private func applyWalletItems(_ new: WalletItems) throws {
+        for suffix in Self.walletItemSuffixes.sorted() {
+            guard let data = new.items[suffix] else { continue }
+            let account = "\(new.prefix).\(suffix)"
+            try upsertKeychainItem(account: account, data: data)
+            guard getKeychainData(account: account) == data else { throw KeychainError.saveFailed }
+        }
+        for suffix in new.removing where Self.walletItemSuffixes.contains(suffix) {
+            try deleteKeychainItemChecked(account: "\(new.prefix).\(suffix)")
+        }
+    }
+
+    /// The last steps of a decided change. The PIN length (in the Keychain
+    /// and for the lock screen) and the Face ID item change while the stored
+    /// change still stands, so a kill here runs them again at the next
+    /// launch. Then the stored change goes. False when it could not go yet.
+    private func finishPinChange(length: Int, biometricPin: String?) -> Bool {
+        try? upsertKeychainItem(account: pinLengthKey, data: Data("\(length)".utf8))
+#if DEBUG
+        guard Self.writeAllowedForTesting() else { return false }
+#endif
+        // The lock screen reads this value first (`UnlockView`).
+        // `synchronize` hands it to the system before the stored change goes.
+        UserDefaults.standard.set(length, forKey: "preferredPINLength")
+        UserDefaults.standard.synchronize()
+
+        // The Face ID item must never stay with the old PIN: that PIN would
+        // count as a wrong one at each Face ID unlock. When the new PIN
+        // cannot be saved or is not known, Face ID unlock turns off.
+        if hasBiometricPin() {
+            let saved = biometricPin.map { (try? savePinForBiometrics($0)) != nil } ?? false
+            if !saved { deleteBiometricPin() }
+        }
+        return (try? deleteKeychainItemChecked(account: Self.pendingPinChangeAccount)) != nil
+    }
+
 #if DEBUG
     /// Tests only: a write to an account for which this returns true fails,
     /// as a full disk would make it fail.
     nonisolated(unsafe) static var failWriteForTesting: ((String) -> Bool)?
+
+    /// Tests only, a process kill: this many more writes of wallet items
+    /// reach the Keychain, then none does. No put-back can run after it,
+    /// as none runs in a dead process. Nil: no kill.
+    nonisolated(unsafe) static var writesUntilKillForTesting: Int?
+    /// Tests only: the writes that went through (the number of kill points).
+    nonisolated(unsafe) static var writesForTesting = 0
+
+    /// False once the "process" is dead. Counts a write that goes through.
+    private static func writeAllowedForTesting() -> Bool {
+        if let left = writesUntilKillForTesting {
+            guard left > 0 else { return false }
+            writesUntilKillForTesting = left - 1
+        }
+        writesForTesting += 1
+        return true
+    }
+
+    /// Tests only: a new process. The kill is lifted, and the next read
+    /// looks for a PIN change that was cut off.
+    static func relaunchForTesting() {
+        pinChangeLock.lock()
+        defer { pinChangeLock.unlock() }
+        writesUntilKillForTesting = nil
+        pinChangeSettled = false
+    }
+
+    /// Tests only: a PIN change is stored and not finished.
+    var hasPendingPinChangeForTesting: Bool {
+        getKeychainData(account: Self.pendingPinChangeAccount) != nil
+    }
+
+    /// Tests only: the byte count of each item a wallet holds (no data).
+    func walletItemSizesForTesting(walletId: UUID) -> [String: Int] {
+        let prefix = "one.monero.MoneroOne.wallet.\(walletId.uuidString)"
+        return (try? snapshotWalletItems(prefix: prefix))?.items.mapValues(\.count) ?? [:]
+    }
 #endif
 
     /// Replaces the item's data in place, or adds the item when there is none.
     private func upsertKeychainItem(account: String, data: Data) throws {
 #if DEBUG
         if Self.failWriteForTesting?(account) == true { throw KeychainError.saveFailed }
+        guard Self.writeAllowedForTesting() else { throw KeychainError.saveFailed }
 #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -1244,6 +1504,9 @@ class KeychainStorage {
     }
 
     private func deleteKeychainItemChecked(account: String) throws {
+#if DEBUG
+        guard Self.writeAllowedForTesting() else { throw KeychainError.saveFailed }
+#endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: account
@@ -1354,6 +1617,9 @@ class KeychainStorage {
 
     /// Delete biometric PIN
     func deleteBiometricPin() {
+#if DEBUG
+        guard Self.writeAllowedForTesting() else { return }
+#endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: biometricPinKey

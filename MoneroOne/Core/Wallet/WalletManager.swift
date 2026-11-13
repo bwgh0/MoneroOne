@@ -2534,6 +2534,10 @@ class WalletManager: ObservableObject {
         sessionBumpedForSwitch = true
         defer { sessionBumpedForSwitch = false }
         try? await unlock(pin: pin)
+        // Sync was paused while the check ran (the app went to the
+        // background, or a trusted-location block). The open started sync,
+        // so pause it again, as after a restart.
+        if isSyncBlocked, moneroWallet != nil { pauseSync() }
     }
 
     /// Restore a view-only wallet from an address + private view key pair.

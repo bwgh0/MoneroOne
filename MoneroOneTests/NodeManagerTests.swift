@@ -3602,6 +3602,45 @@ final class SwitchHistoryTests: XCTestCase {
         manager.lock()
     }
 
+    /// R-IE5: the app is in the background (sync paused) when the address
+    /// check of a phrase starts the wallet again. The wallet that opens is
+    /// paused too, as after a restart: wallet2 must not sync until iOS
+    /// suspends the app in the middle of a request.
+    func testTheAddressCheckOfAPhraseKeepsTheBackgroundPause() async throws {
+        let active = wallet(.seed(.polyseed), name: "Active")
+        keychainWalletIds.append(active.id)
+        try keychain.saveSeed("active seed words", pin: pin, walletId: active.id)
+        var lost = wallet(.seed(.polyseed), name: "Lost")
+        lost.cachedPrimaryAddress = targetAddress
+
+        let manager = WalletManager()
+        manager.wallets = [active, lost]
+        manager.activeWallet = active
+        let running = SpyWallet()
+        let again = SpyWallet()
+        var opens = 0
+        manager.openWalletForTesting = { _ in
+            opens += 1
+            return opens == 1 ? running : again
+        }
+        try await manager.unlock(pin: pin)
+        manager.refreshWalletsNeedingRestore()
+        XCTAssertEqual(manager.walletsNeedingRestore, [lost.id])
+        XCTAssertTrue(manager.moneroWallet === running)
+
+        // The app goes to the background.
+        await manager.pauseSyncAsync()
+        do {
+            _ = try await manager.matchWalletNeedingRestore(mnemonic: manager.generatePolyseed())
+            XCTFail("The phrase is no wallet's")
+        } catch WalletError.phraseMatchesNoWallet {}
+
+        XCTAssertTrue(manager.moneroWallet === again, "The wallet runs again after the check")
+        XCTAssertTrue(manager.isSyncBlocked)
+        XCTAssertEqual(again.pauseCount, 1, "The wallet that the check opened again is paused")
+        manager.lock()
+    }
+
     func testASwitchShowsOnlyTheNextWalletsRows() async throws {
         let running = SpyWallet()
         running.transactions = [row("from-1")]

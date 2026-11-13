@@ -284,7 +284,7 @@ struct NodeSettingsView: View {
         case .off: return nil
         case .connecting(let progress): return "Connecting to Tor… \(progress)%"
         case .connected: return "Connected to Tor"
-        case .failed: return "Tor could not connect. No node will connect until it does."
+        case .failed: return "Tor could not connect. No node will connect until it does. Close and open Monero One to try again."
         }
     }
 

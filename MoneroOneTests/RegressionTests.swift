@@ -2296,6 +2296,43 @@ final class ReceiveAddressLogicTests: XCTestCase {
         XCTAssertEqual(ReceiveAddressLogic.creationLimit(subaddresses: wallet(190), transactions: []), .stop(unused: 190))
         XCTAssertEqual(ReceiveAddressLogic.creationLimit(subaddresses: wallet(190), transactions: [paid("8a100")]), .allowed)
     }
+
+    /// IK4: the transaction list keeps the newest 100. An address whose
+    /// payments are all older read "Unused", and New stopped too early.
+    /// The kit counts the payments of the whole history.
+    func testAnAddressPaidBeforeTheNewest100TransactionsIsUsed() {
+        let old = SubaddressSummary(index: 3, address: "8a3", label: "", transactionsCount: 2)
+        let rows = ReceiveAddressLogic.subaddressRows([old], usage: [:])
+        XCTAssertEqual(rows.first?.isUsed, true)
+        XCTAssertEqual(rows.first?.usage.payments, 2)
+        XCTAssertEqual(rows.first?.usage.totalIsKnown, false, "The list holds no amount for these payments")
+        XCTAssertEqual(rows.first.map { ReceiveAddressLogic.spokenUsage($0.usage) }, ReceiveAddressLogic.paymentCount(2), "No total is read out")
+        XCTAssertEqual(ReceiveAddressLogic.mainRow(primaryAddress: "4main", usage: [:], kitPayments: 1)?.isUsed, true)
+
+        // The list holds every payment: its count and its total stay.
+        let known = ReceiveAddressUsage(payments: 2, received: 3)
+        XCTAssertEqual(known.merged(kitPayments: 2), known)
+        XCTAssertEqual(known.merged(kitPayments: 0), known)
+        XCTAssertEqual(known.merged(kitPayments: 5), ReceiveAddressUsage(payments: 5, received: 3, totalIsKnown: false))
+
+        // 190 addresses, the highest one paid long ago: New stays on.
+        let wallet = (0...190).map { SubaddressSummary(index: $0, address: "8a\($0)", label: "", transactionsCount: $0 == 190 ? 1 : 0) }
+        XCTAssertEqual(ReceiveAddressLogic.creationLimit(subaddresses: wallet, transactions: []), .allowed)
+    }
+
+    /// IK2: with "Fresh Receive Address" on, the app made addresses past
+    /// the stop limit of New.
+    func testRotationMakesNoAddressAtTheStopLimitOfNew() {
+        func wallet(_ count: Int) -> [SubaddressSummary] {
+            (0...count).map { SubaddressSummary(index: $0, address: "8a\($0)", label: $0 == count ? "Customer" : "") }
+        }
+        let paid = MoneroTransaction(id: "p", type: .incoming, amount: 1, fee: 0, address: "8a100", timestamp: Date(),
+                                     confirmations: nil, status: .confirmed, memo: nil, blockHeight: nil)
+        XCTAssertTrue(WalletManager.rotationMayCreate(subaddresses: wallet(189), transactions: []))
+        XCTAssertFalse(WalletManager.rotationMayCreate(subaddresses: wallet(190), transactions: []),
+                       "190 unused addresses in a row: a restore from the seed would miss a payment to one more")
+        XCTAssertTrue(WalletManager.rotationMayCreate(subaddresses: wallet(190), transactions: [paid]))
+    }
 }
 
 // MARK: - Receive selection per wallet

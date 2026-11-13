@@ -518,6 +518,15 @@ struct WalletRowCheck: View {
 /// and balance, and Edit / Delete / Move up / Move down are rotor actions
 /// on it.
 struct WalletRow: View {
+    /// The address that VoiceOver reads in More Content. The open wallet's
+    /// address comes from the wallet itself. Another wallet's comes from
+    /// the wallet list file, which is no source for an address to pay:
+    /// VoiceOver gets the short form that the row shows.
+    nonisolated static func spokenAddress(_ address: String?, isActive: Bool) -> String? {
+        guard let address, !address.isEmpty else { return nil }
+        return isActive ? address : ReceiveAddressLogic.shortAddress(address)
+    }
+
     let wallet: WalletInfo
     let isActive: Bool
     /// Inactive wallets may not have a cached balance yet. Unknown is not zero.
@@ -591,7 +600,7 @@ struct WalletRow: View {
         // 95-character address on every row; the address and icon wait on
         // the More Content rotor instead.
         .accessibilityLabel(spokenLabel)
-        .accessibilityCustomContent(AccessibilityCustomContentKey("Address"), address.flatMap { $0.isEmpty ? nil : Text($0) })
+        .accessibilityCustomContent(AccessibilityCustomContentKey("Address"), Self.spokenAddress(address, isActive: isActive).map { Text($0) })
         .accessibilityCustomContent("Icon", wallet.emoji)
         .accessibilityHint(needsRestore ? "Double tap to restore this wallet" : isActive ? "Double tap to close the wallet list" : "Double tap to switch to this wallet")
         .accessibilityAddTraits(isActive ? .isSelected : [])

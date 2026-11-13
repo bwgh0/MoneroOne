@@ -2,10 +2,22 @@ import Foundation
 import MoneroKit
 
 /// What one receiving address has taken in, from the transaction list:
-/// incoming payments, pool included, failed ones left out.
+/// incoming payments, pool included, failed ones left out. `merged` adds
+/// the kit's count for payments older than the list.
 struct ReceiveAddressUsage: Equatable {
     var payments: Int = 0
     var received: Decimal = 0
+    /// False when the kit counts more payments than the transaction list
+    /// holds (the list keeps the newest 100): `received` is then only a
+    /// part of the total, and no screen shows it.
+    var totalIsKnown = true
+
+    /// This usage with the kit's own count of the address's payments,
+    /// which covers the whole history.
+    func merged(kitPayments: Int) -> ReceiveAddressUsage {
+        guard kitPayments > payments else { return self }
+        return ReceiveAddressUsage(payments: kitPayments, received: received, totalIsKnown: false)
+    }
 }
 
 /// One address and what it has taken in.
@@ -82,6 +94,7 @@ enum ReceiveAddressLogic {
         guard usage.payments > 0 else {
             return String(localized: "unused", comment: "VoiceOver: an address with no payments yet")
         }
+        guard usage.totalIsKnown else { return paymentCount(usage.payments) }
         return [
             String(localized: "received \(XMRFormatter.formatCompact(usage.received)) XMR", comment: "VoiceOver: total received"),
             paymentCount(usage.payments),
@@ -99,14 +112,14 @@ enum ReceiveAddressLogic {
             .filter { $0.index > 0 && !$0.address.isEmpty && !NullKeyAddress.isNullKey($0.address) }
             .sorted { $0.index > $1.index }
             .filter { seen.insert($0.index).inserted }
-            .map { ReceiveAddressRow(index: $0.index, address: $0.address, label: $0.label, usage: usage[$0.address] ?? ReceiveAddressUsage()) }
+            .map { ReceiveAddressRow(index: $0.index, address: $0.address, label: $0.label, usage: (usage[$0.address] ?? ReceiveAddressUsage()).merged(kitPayments: $0.transactionsCount)) }
     }
 
     /// The main address row, nil until the wallet has one (never the
     /// null-key address).
-    static func mainRow(primaryAddress: String, usage: [String: ReceiveAddressUsage]) -> ReceiveAddressRow? {
+    static func mainRow(primaryAddress: String, usage: [String: ReceiveAddressUsage], kitPayments: Int = 0) -> ReceiveAddressRow? {
         guard !primaryAddress.isEmpty, !NullKeyAddress.isNullKey(primaryAddress) else { return nil }
-        return ReceiveAddressRow(index: 0, address: primaryAddress, label: "", usage: usage[primaryAddress] ?? ReceiveAddressUsage())
+        return ReceiveAddressRow(index: 0, address: primaryAddress, label: "", usage: (usage[primaryAddress] ?? ReceiveAddressUsage()).merged(kitPayments: kitPayments))
     }
 
     /// "86pBXYCQ…RJMUzQWi": the first and last eight characters.

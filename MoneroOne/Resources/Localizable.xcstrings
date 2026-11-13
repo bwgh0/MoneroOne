@@ -104821,96 +104821,96 @@
     "Tor" : {
       "shouldTranslate" : false
     },
-    "Tor could not connect. No node will connect until it does." : {
+    "Tor could not connect. No node will connect until it does. Close and open Monero One to try again." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor konnte sich nicht verbinden. Bis dahin verbindet sich kein Node."
+            "value" : "Tor konnte sich nicht verbinden. Bis dahin verbindet sich kein Node. Schließe und öffne Monero One, um es erneut zu versuchen."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor no pudo conectarse. Ningún nodo se conectará hasta que lo haga."
+            "value" : "Tor no pudo conectarse. Ningún nodo se conectará hasta que lo haga. Cierra y abre Monero One para volver a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor n’a pas pu se connecter. Aucun nœud ne se connectera avant."
+            "value" : "Tor n’a pas pu se connecter. Aucun nœud ne se connectera avant. Fermez et rouvrez Monero One pour réessayer."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor non è riuscito a connettersi. Nessun nodo si connetterà finché non ci riesce."
+            "value" : "Tor non è riuscito a connettersi. Nessun nodo si connetterà finché non ci riesce. Chiudi e riapri Monero One per riprovare."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Torに接続できませんでした。接続できるまで、どのノードにも接続できません。"
+            "value" : "Torに接続できませんでした。接続できるまで、どのノードにも接続できません。もう一度試すには、Monero Oneを閉じて開き直してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor에 연결할 수 없습니다. 연결될 때까지 어떤 노드에도 연결되지 않습니다."
+            "value" : "Tor에 연결할 수 없습니다. 연결될 때까지 어떤 노드에도 연결되지 않습니다. 다시 시도하려면 Monero One을 닫았다가 다시 여세요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor kon geen verbinding maken. Tot dan maakt geen enkele node verbinding."
+            "value" : "Tor kon geen verbinding maken. Tot dan maakt geen enkele node verbinding. Sluit en open Monero One om het opnieuw te proberen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor nie mógł się połączyć. Do tego czasu żaden węzeł się nie połączy."
+            "value" : "Tor nie mógł się połączyć. Do tego czasu żaden węzeł się nie połączy. Zamknij i otwórz Monero One, aby spróbować ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Tor não conseguiu se conectar. Nenhum nó vai se conectar até que ele consiga."
+            "value" : "O Tor não conseguiu se conectar. Nenhum nó vai se conectar até que ele consiga. Feche e abra o Monero One para tentar de novo."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor nu s-a putut conecta. Niciun nod nu se va conecta până atunci."
+            "value" : "Tor nu s-a putut conecta. Niciun nod nu se va conecta până atunci. Închide și deschide Monero One pentru a încerca din nou."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось подключиться к Tor. Пока подключения нет, ни один узел не подключится."
+            "value" : "Не удалось подключиться к Tor. Пока подключения нет, ни один узел не подключится. Закройте и снова откройте Monero One, чтобы повторить попытку."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor bağlanamadı. Bağlanana kadar hiçbir düğüm bağlanmaz."
+            "value" : "Tor bağlanamadı. Bağlanana kadar hiçbir düğüm bağlanmaz. Tekrar denemek için Monero One'ı kapatıp açın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не вдалося підключитися до Tor. Доки підключення немає, жоден вузол не підключиться."
+            "value" : "Не вдалося підключитися до Tor. Доки підключення немає, жоден вузол не підключиться. Закрийте й знову відкрийте Monero One, щоб спробувати ще раз."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor 无法连接。在 Tor 连接之前，任何节点都无法连接。"
+            "value" : "Tor 无法连接。在 Tor 连接之前，任何节点都无法连接。请关闭并重新打开 Monero One 后重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tor 無法連線。在 Tor 連線之前，任何節點都無法連線。"
+            "value" : "Tor 無法連線。在 Tor 連線之前，任何節點都無法連線。請關閉並重新開啟 Monero One 後再試一次。"
           }
         }
       }

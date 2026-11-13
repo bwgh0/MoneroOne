@@ -91,6 +91,17 @@ final class VoiceOverTests: XCTestCase {
         ])
     }
 
+    /// IK5: the address of a wallet that is not open comes from the wallet
+    /// list file. VoiceOver gets no more of it than the row shows.
+    func testVoiceOverGetsTheFullAddressOnlyOfTheOpenWallet() {
+        let address = "4" + String(repeating: "A", count: 94)
+        XCTAssertEqual(WalletRow.spokenAddress(address, isActive: true), address)
+        XCTAssertEqual(WalletRow.spokenAddress(address, isActive: false), ReceiveAddressLogic.shortAddress(address))
+        XCTAssertNotEqual(WalletRow.spokenAddress(address, isActive: false), address)
+        XCTAssertNil(WalletRow.spokenAddress("", isActive: false))
+        XCTAssertNil(WalletRow.spokenAddress(nil, isActive: true))
+    }
+
     func testUnknownWalletBalanceIsNotAnnouncedAsZero() {
         let unknown = wallet("New wallet", source: .seed(.polyseed), address: "")
         let view = WalletRow(

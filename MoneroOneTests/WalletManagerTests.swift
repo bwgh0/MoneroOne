@@ -1165,6 +1165,48 @@ final class ViewOnlyRestoreTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(manager.activeWallet?.restoreHeight), MoneroWallet.trezorRestoreHeight())
     }
 
+    // MARK: Trezor numbers outside the app's screens (IK6)
+
+    /// The view wallet of a Trezor wallet cannot see spends: after a send
+    /// it still counts the spent coins and books the change as a payment
+    /// in. The app's screens correct that. The widgets and the saved
+    /// balance of the wallet list took the raw values.
+    func testATrezorWalletGivesTheWidgetsAndTheWalletListItsDeviceValues() async throws {
+        let opener = WalletManager()
+        try await opener.restoreViewOnlyWallet(name: "Trezor", address: address, viewKey: viewKey, pin: pin, restoreDate: nil, source: trezor)
+        let id = try XCTUnwrap(opener.activeWallet?.id)
+        opener.lock()
+
+        // Locked: no wallet runs, and the test gives the view wallet's values.
+        let manager = WalletManager()
+        XCTAssertEqual(manager.activeWallet?.id, id)
+        XCTAssertTrue(manager.isHardwareWallet)
+        func tx(_ id: String, _ type: MoneroTransaction.TransactionType, _ amount: String, at time: TimeInterval) -> MoneroTransaction {
+            MoneroTransaction(id: id, type: type, amount: Decimal(string: amount)!, fee: 0, address: "", timestamp: Date(timeIntervalSince1970: time),
+                              confirmations: 20, status: .confirmed, memo: nil, blockHeight: nil)
+        }
+        let left = Decimal(string: "6.9999")!
+        manager.saveHardwareSnapshotsForTesting(walletId: id, balance: left,
+                                                transactions: [tx("send", .outgoing, "3", at: 200), tx("funding", .incoming, "10", at: 100)])
+        manager.balance = Decimal(string: "16.9999")!
+        manager.transactions = [tx("send", .incoming, "6.9999", at: 200), tx("funding", .incoming, "10", at: 100)]
+
+        let saved = expectation(description: "widget file")
+        manager.saveWidgetData(enabled: true) { saved.fulfill() }
+        await fulfillment(of: [saved], timeout: 5)
+        defer { WidgetDataManager.shared.update { WalletManager.clearWidgetWallet(&$0) } }
+        guard let data = WidgetDataManager.shared.load(), data.isEnabled else {
+            throw XCTSkip("This test host has no App Group container")
+        }
+        XCTAssertEqual(data.balance, left, "The widget counted the spent coins")
+        let send = try XCTUnwrap(data.recentTransactions.first { $0.id == "send" })
+        XCTAssertFalse(send.isIncoming, "The send read Received with the change amount")
+        XCTAssertEqual(send.amount, 3)
+
+        manager.lock()
+        XCTAssertEqual(WalletManager().wallets.first { $0.id == id }?.cachedBalance, left, "The wallet list counted the spent coins")
+    }
+
     /// Firmware 2.0.8 (October 2018): between the 2018-09-01 and 2018-10-01
     /// table rows, after the 2-day margin the kit subtracts.
     func testTrezorSupportHeightIsOctober2018() {

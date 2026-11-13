@@ -639,6 +639,7 @@ struct ReceiveView: View {
     /// What the shown address has taken in.
     private var currentUsage: ReceiveAddressUsage {
         ReceiveAddressLogic.usage(of: currentAddress, transactions: walletManager.transactions)
+            .merged(kitPayments: walletManager.subaddresses.first { $0.address == currentAddress }?.transactionsCount ?? 0)
     }
 
     /// The address row for VoiceOver: name, what it has taken in, and
@@ -756,7 +757,10 @@ struct AddressPickerView: View {
             unusedAfterLastUsed: ReceiveAddressLogic.unusedAfterLastUsed(rows)
         )
         let visibleRows = rows.filter { ReceiveAddressLogic.matchesSearch($0, query: searchText) }
-        let main = ReceiveAddressLogic.mainRow(primaryAddress: walletManager.primaryAddress, usage: usage)
+        let main = ReceiveAddressLogic.mainRow(
+            primaryAddress: walletManager.primaryAddress, usage: usage,
+            kitPayments: walletManager.subaddresses.first { $0.index == 0 }?.transactionsCount ?? 0
+        )
         let visibleMain = main.flatMap { ReceiveAddressLogic.matchesSearch($0, query: searchText) ? $0 : nil }
         let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         List {
@@ -1081,13 +1085,15 @@ struct AddressUsageSummary: View {
     var body: some View {
         if usage.payments > 0 {
             VStack(alignment: .trailing, spacing: 2) {
-                Text("Received", comment: "Address usage: the amount is total received, not its current balance")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                Text(verbatim: "\(XMRFormatter.formatCompact(usage.received)) XMR")
-                    .font(.callout.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundColor(.green)
+                if usage.totalIsKnown {
+                    Text("Received", comment: "Address usage: the amount is total received, not its current balance")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text(verbatim: "\(XMRFormatter.formatCompact(usage.received)) XMR")
+                        .font(.callout.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundColor(.green)
+                }
                 Text(ReceiveAddressLogic.paymentCount(usage.payments))
                     .font(.caption)
                     .foregroundColor(.secondary)

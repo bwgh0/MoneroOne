@@ -1238,6 +1238,14 @@ class WalletManager: ObservableObject {
         return decoded.map { $0.toTransaction() }
     }
 
+    #if DEBUG
+    /// Tests: what a hardware session saves for `walletId`.
+    func saveHardwareSnapshotsForTesting(walletId: UUID, balance: Decimal, transactions: [MoneroTransaction]) {
+        saveHardwareBalanceSnapshot(walletId: walletId, balance: balance, unlocked: balance, viewBaseline: 0, viewUnlockedBaseline: 0)
+        saveHardwareTxSnapshot(transactions, walletId: walletId)
+    }
+    #endif
+
     /// VIEW's live tx merged with the hardware snapshot's tx list.
     /// Snapshot entries override VIEW entries by tx hash. Sorted
     /// by timestamp descending. Used by transaction-list UI for
@@ -1446,6 +1454,13 @@ class WalletManager: ObservableObject {
     /// double-counted the change UTXO and produced VIEW-inflated
     /// numbers after a self-send.
     var displayBalance: Decimal {
+        hardwareAwareBalance(viewBalance: balance, viewTransactions: transactions)
+    }
+
+    /// `displayBalance` from the given values of the view wallet. The saved
+    /// balance of the wallet list reads the live wallet through this, not
+    /// the manager's mirrors.
+    private func hardwareAwareBalance(viewBalance balance: Decimal, viewTransactions transactions: [MoneroTransaction]) -> Decimal {
         guard isHardwareWallet else { return balance }
         guard let walletId = activeWallet?.id else {
             #if DEBUG
@@ -3277,11 +3292,11 @@ class WalletManager: ObservableObject {
         // rendering that wallet with the wrong balance/address even after the
         // app restarts, until some later action overwrites the cache.
         if let wallet = moneroWallet {
-            info.cachedBalance = wallet.balance
+            info.cachedBalance = hardwareAwareBalance(viewBalance: wallet.balance, viewTransactions: wallet.transactions)
             let addr = wallet.primaryAddress
             info.cachedPrimaryAddress = addr.isEmpty ? nil : addr
         } else {
-            info.cachedBalance = balance
+            info.cachedBalance = displayBalance
             info.cachedPrimaryAddress = primaryAddress.isEmpty ? nil : primaryAddress
         }
         info.userCreatedSubaddressIndices = Array(userCreatedSubaddressIndices)
@@ -3517,9 +3532,12 @@ class WalletManager: ObservableObject {
     func saveWidgetData(enabled: Bool? = nil, completion: (() -> Void)? = nil) {
         // Snapshot only — fast reads, then immediately hand off
         let isEnabled = enabled ?? UserDefaults.standard.bool(forKey: "widgetEnabled")
-        let snapBalance = balance
+        // A hardware wallet's view wallet cannot see spends: its balance is
+        // too high and a send reads as a payment in. The widgets take the
+        // values that the app's screens show.
+        let snapBalance = displayBalance
         let snapSyncState = syncState
-        let snapTransactions = isEnabled ? transactions : []
+        let snapTransactions = isEnabled ? mergedTransactions : []
         let snapIsTestnet = isTestnet
 
         DispatchQueue.global(qos: .utility).async {
@@ -4036,11 +4054,21 @@ class WalletManager: ObservableObject {
         // public keys, so view-only and hardware wallets work the same.
         // Not `createSubaddress()`: rotation's addresses are not user
         // created and stay out of `userCreatedSubaddressIndices`.
+        // New stops at the seed-restore limit, and rotation stops there
+        // too: a restore from the seed would miss a payment to one more
+        // unused address. The shown address stays.
         guard rotate, !primaryAddress.isEmpty, let wallet = moneroWallet,
+              Self.rotationMayCreate(subaddresses: subaddresses.map(SubaddressSummary.init), transactions: transactions),
               let created = wallet.createSubaddress() else { return }
         pendingRotatedIndex = created.index
         setReceiveSelection(created.index)
         receiveSelection.setBaseline(nil, for: walletId)
+    }
+
+    /// False at the stop limit of New (`ReceiveAddressLogic.creationLimit`).
+    nonisolated static func rotationMayCreate(subaddresses: [SubaddressSummary], transactions: [MoneroTransaction]) -> Bool {
+        if case .stop = ReceiveAddressLogic.creationLimit(subaddresses: subaddresses, transactions: transactions) { return false }
+        return true
     }
 
     // MARK: - Validation
@@ -4810,11 +4838,11 @@ class WalletManager: ObservableObject {
         var previousInfo: WalletInfo?
         if var info = activeWallet {
             if let wallet = moneroWallet {
-                info.cachedBalance = wallet.balance
+                info.cachedBalance = hardwareAwareBalance(viewBalance: wallet.balance, viewTransactions: wallet.transactions)
                 let addr = wallet.primaryAddress
                 info.cachedPrimaryAddress = addr.isEmpty ? nil : addr
             } else {
-                info.cachedBalance = balance
+                info.cachedBalance = displayBalance
                 info.cachedPrimaryAddress = primaryAddress.isEmpty ? nil : primaryAddress
             }
             info.userCreatedSubaddressIndices = Array(userCreatedSubaddressIndices)

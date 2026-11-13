@@ -295,6 +295,70 @@ final class LaunchBeforeFirstUnlockTests: XCTestCase {
         XCTAssertEqual(PriceAlertService(defaults: defaults, gate: gate).alerts.map(\.targetPrice), [50])
     }
 
+    // MARK: - First unlock, design 2
+
+    /// A process that started before the first unlock shows the plain
+    /// launch background in place of Disclaimer and Welcome, until the
+    /// stores are confirmed or the wait is over.
+    func testTheCoverTakesThePlaceOfDisclaimerAndWelcome() {
+        var unlocked = false
+        let gate = ProtectedData(keychainAnswers: { unlocked }, defaultsAnswer: { true }, center: nil)
+        func cover(waitedOut: Bool = false, accepted: Bool, hasWallet: Bool) -> Bool {
+            ContentView.showsCover(storesReadable: gate.isAvailable, waitedOut: waitedOut,
+                                   hasAcceptedDisclaimer: accepted, hasWallet: hasWallet)
+        }
+        XCTAssertTrue(cover(accepted: false, hasWallet: false), "Disclaimer showed")
+        XCTAssertTrue(cover(accepted: true, hasWallet: false), "Welcome showed")
+        // The lock screen is never covered.
+        XCTAssertFalse(cover(accepted: true, hasWallet: true))
+        // The time limit: a process with nothing saved never confirms.
+        XCTAssertFalse(cover(waitedOut: true, accepted: false, hasWallet: false))
+        XCTAssertFalse(cover(waitedOut: true, accepted: true, hasWallet: false))
+
+        unlocked = true
+        gate.recheck()
+        XCTAssertFalse(cover(accepted: false, hasWallet: false))
+        XCTAssertFalse(cover(accepted: true, hasWallet: false))
+    }
+
+    /// A new install on an unlocked phone: nothing is saved, and the gate
+    /// is open from the start. Disclaimer and Welcome show at once.
+    func testANewInstallOnAnUnlockedPhoneShowsNoCover() {
+        let gate = ProtectedData(keychainAnswers: { true }, defaultsAnswer: { false }, center: nil)
+        XCTAssertTrue(gate.isAvailable)
+        for accepted in [false, true] {
+            XCTAssertFalse(ContentView.showsCover(storesReadable: gate.isAvailable, waitedOut: false,
+                                                  hasAcceptedDisclaimer: accepted, hasWallet: false))
+        }
+    }
+
+    /// No wallet list is saved (a new install, Remove All) and the process
+    /// started before the first unlock. The marker of an earlier launch
+    /// reads back, so the gate opens. With nothing to read back the gate
+    /// stays shut: UserDefaults can still be empty.
+    func testTheMarkerOfAnEarlierLaunchOpensTheGateWithNoWalletList() {
+        var unlocked = false
+        let defaults = self.defaults!
+        let gate = ProtectedData(
+            keychainAnswers: { unlocked },
+            defaultsAnswer: { ProtectedData.defaultsReadBack(listSaved: false, defaults: defaults) },
+            center: nil, retryWait: .milliseconds(1)
+        )
+        unlocked = true
+        gate.recheck()
+        XCTAssertFalse(gate.isAvailable)
+
+        defaults.set(true, forKey: ProtectedData.readableMarkerKey)
+        gate.recheck()
+        XCTAssertTrue(gate.isAvailable)
+    }
+
+    /// Each launch that can read the stores saves the marker (the test
+    /// host is such a launch).
+    func testALaunchWithReadableStoresSavesTheMarker() {
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: ProtectedData.readableMarkerKey))
+    }
+
     /// The probe is an after-first-unlock item, like the wallet items, and
     /// it answers in a running app.
     func testTheKeychainProbeAnswers() {
@@ -772,6 +836,84 @@ final class ChangePinKillTests: XCTestCase {
         XCTAssertEqual(lockScreenLength(), oldPin.count, "the lock screen took the PIN length of a change that no wallet has")
         XCTAssertEqual(keychain.getPinLength(), oldPin.count)
         XCTAssertFalse(keychain.hasPendingPinChangeForTesting)
+    }
+}
+
+// MARK: - No wallet save while the stores are not confirmed (first unlock, design 2)
+
+@MainActor
+final class SaveBeforeFirstUnlockTests: XCTestCase {
+
+    private let pin = "123456"
+    private let listKey = "one.monero.walletStore.wallets"
+    /// The gate of a process that started before the first unlock.
+    private let shut = ProtectedData(keychainAnswers: { false }, defaultsAnswer: { false }, center: nil)
+    /// A real mainnet address (the Monero general fund).
+    private let realAddress = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
+
+    override func setUp() async throws {
+        UserDefaults.standard.set(false, forKey: "isTestnet")
+        WalletManager().deleteAllWallets()
+    }
+
+    override func tearDown() async throws {
+        if WalletStore().loadWallets().isEmpty {
+            UserDefaults.standard.removeObject(forKey: listKey)
+        }
+        WalletManager().deleteAllWallets()
+        UserDefaults.standard.removeObject(forKey: "isTestnet")
+    }
+
+    private func assertSaveFailed(_ error: Error, _ what: String, line: UInt = #line) {
+        guard case WalletError.saveFailed = error else {
+            return XCTFail("\(what): \(error)", line: line)
+        }
+    }
+
+    /// The list in memory is empty and the store holds a wallet. The same
+    /// words must not be saved as a second wallet, and no other wallet is
+    /// saved either.
+    func testNoWalletIsSavedWhileTheStoresAreNotConfirmed() async throws {
+        let stale = WalletManager()
+        let words = stale.generatePolyseed()
+        try WalletManager().addWallet(name: "W", mnemonic: words, pin: pin)
+        XCTAssertTrue(stale.wallets.isEmpty, "the test did not leave the list in memory empty")
+        stale.saveGate = shut
+
+        XCTAssertThrowsError(try stale.addWallet(name: "Create", mnemonic: words, pin: pin)) {
+            assertSaveFailed($0, "create")
+        }
+        do {
+            try await stale.restoreWallet(name: "Restore", mnemonic: words, pin: pin)
+            XCTFail("the restore saved a wallet")
+        } catch {
+            assertSaveFailed(error, "restore")
+        }
+        do {
+            try await stale.restoreViewOnlyWallet(name: "View", address: realAddress, viewKey: String(repeating: "ab", count: 32), pin: pin)
+            XCTFail("the view-only restore saved a wallet")
+        } catch {
+            assertSaveFailed(error, "view-only restore")
+        }
+        XCTAssertEqual(WalletStore().loadWallets().map(\.name), ["W"])
+        XCTAssertTrue(stale.wallets.isEmpty)
+    }
+
+    /// Stored list data that does not decode is never replaced: it can
+    /// hold wallets that this build cannot read.
+    func testAStoredListThatDoesNotDecodeIsNotReplaced() throws {
+        let unreadable = Data("not a wallet list".utf8)
+        UserDefaults.standard.set(unreadable, forKey: listKey)
+        let manager = WalletManager()
+
+        XCTAssertThrowsError(try manager.addWallet(name: "New", mnemonic: manager.generatePolyseed(), pin: pin)) {
+            assertSaveFailed($0, "create")
+        }
+        XCTAssertEqual(UserDefaults.standard.data(forKey: listKey), unreadable)
+        XCTAssertFalse(manager.hasWallet)
+
+        WalletStore().saveWallets([])
+        XCTAssertEqual(UserDefaults.standard.data(forKey: listKey), unreadable, "the store replaced the data")
     }
 }
 

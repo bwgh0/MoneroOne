@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Security
 import UIKit
@@ -13,7 +14,7 @@ import UIKit
 /// (after first unlock). `UIApplication.isProtectedDataAvailable` is not
 /// used: it is also false each time the phone is locked later, when both
 /// stores still read.
-final class ProtectedData: @unchecked Sendable {
+final class ProtectedData: ObservableObject, @unchecked Sendable {
     static let shared = ProtectedData()
     /// How many times `recheck` asks UserDefaults again by itself.
     static let retries = 5
@@ -31,7 +32,7 @@ final class ProtectedData: @unchecked Sendable {
     /// Tests pass fakes and no notification center.
     init(
         keychainAnswers: @escaping () -> Bool = ProtectedData.keychainProbe,
-        defaultsAnswer: @escaping () -> Bool = { WalletStore.hasSavedList },
+        defaultsAnswer: @escaping () -> Bool = { ProtectedData.defaultsReadBack() },
         center: NotificationCenter? = .default,
         retryWait: Duration = .milliseconds(500)
     ) {
@@ -73,8 +74,9 @@ final class ProtectedData: @unchecked Sendable {
     ///
     /// A process that started before the first unlock can keep an empty
     /// UserDefaults after it. So here the Keychain answer is not enough: the
-    /// saved wallet list must read back too. With no saved list (no wallet
-    /// yet, or UserDefaults still empty) the work waits for the next launch.
+    /// saved wallet list must read back too, or the marker of an earlier
+    /// launch (`defaultsReadBack`). With neither (UserDefaults still empty,
+    /// or nothing saved yet) the work waits for the next launch.
     ///
     /// UserDefaults can lag a moment behind the unlock, and no second
     /// notice comes. So while the Keychain answers and the list does not
@@ -95,12 +97,28 @@ final class ProtectedData: @unchecked Sendable {
             }
             return
         }
+        // For `ContentView`, which covers Disclaimer and Welcome until now.
+        objectWillChange.send()
         let work = lock.withLock { () -> [@MainActor (Bool) -> Void] in
             available = true
             defer { waiting = [] }
             return waiting
         }
         for item in work { item(true) }
+    }
+
+    // MARK: - UserDefaults probe
+
+    /// Saved by each launch that can read the stores (`MoneroOneApp`). A
+    /// later process that started before the first unlock reads it back,
+    /// and so tells "UserDefaults reads, and holds no wallet list" (a new
+    /// install, Remove All) from "UserDefaults still reads as empty".
+    static let readableMarkerKey = "one.monero.protectedData.readable"
+
+    /// UserDefaults gives back a value that is saved: the wallet list, or
+    /// the marker.
+    static func defaultsReadBack(listSaved: Bool = WalletStore.hasSavedList, defaults: UserDefaults = .standard) -> Bool {
+        listSaved || defaults.bool(forKey: readableMarkerKey)
     }
 
     // MARK: - Keychain probe

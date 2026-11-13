@@ -20,7 +20,15 @@ struct WalletStore {
         return (try? JSONDecoder().decode([WalletInfo].self, from: data)) ?? []
     }
 
+    /// False when list data is stored and does not decode: it can hold
+    /// wallets that this build cannot read, so no save replaces it.
+    var canSaveList: Bool {
+        guard let data = UserDefaults.standard.data(forKey: Self.walletsKey) else { return true }
+        return (try? JSONDecoder().decode([WalletInfo].self, from: data)) != nil
+    }
+
     func saveWallets(_ wallets: [WalletInfo]) {
+        guard canSaveList else { return }
         if let data = try? JSONEncoder().encode(wallets) {
             UserDefaults.standard.set(data, forKey: Self.walletsKey)
         }

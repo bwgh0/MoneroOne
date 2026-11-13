@@ -64,6 +64,7 @@ struct MoneroOneApp: App {
         // a restart both read as empty, so they wait until the stores can be
         // read (`ProtectedData`). On a normal launch they run here, at once.
         ProtectedData.shared.whenAvailable { late in
+            UserDefaults.standard.set(true, forKey: ProtectedData.readableMarkerKey)
             // What's New: at every launch, before onboarding can create a
             // wallet. With no wallet list on disk (UserDefaults, deleted with the
             // app, unlike the Keychain) the newest notes count as seen, so a

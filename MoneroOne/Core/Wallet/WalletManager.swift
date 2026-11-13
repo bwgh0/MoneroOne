@@ -1904,6 +1904,20 @@ class WalletManager: ObservableObject {
     /// `reconcileReceiveAddress`.
     private var pendingRotatedIndex: Int?
 
+    /// The gate that the wallet saves ask. Tests replace it.
+    var saveGate: ProtectedData = .shared
+
+    /// No wallet is saved while the stores are not confirmed readable (the
+    /// process started before the first unlock after a restart). The list
+    /// in memory can then be empty while wallets are stored: a save would
+    /// add a wallet a second time, or replace the stored list. The gate is
+    /// asked once more first; when it opens, the stored list loads. Stored
+    /// list data that does not decode stops the save too.
+    private func requireReadableStores() throws {
+        saveGate.recheck()
+        guard saveGate.isAvailable, walletStore.canSaveList else { throw WalletError.saveFailed }
+    }
+
     // MARK: - Init
 
     init() {
@@ -2264,6 +2278,7 @@ class WalletManager: ObservableObject {
            displayMnemonic.isEmpty || displayMnemonic.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             throw WalletError.invalidMnemonic
         }
+        try requireReadableStores()
         let seedPhrase = mnemonic.joined(separator: " ")
 
         // Dedupe on the on-disk wallet ID (SHA-256 of seed+network) rather
@@ -2365,6 +2380,7 @@ class WalletManager: ObservableObject {
         guard let mnemonic = canonicalMnemonic(typedMnemonic) else {
             throw WalletError.invalidMnemonic
         }
+        try requireReadableStores()
 
         let seedPhrase = mnemonic.joined(separator: " ")
 
@@ -2585,6 +2601,7 @@ class WalletManager: ObservableObject {
         guard viewKeyRegex?.firstMatch(in: trimmedViewKey, options: [], range: viewKeyRange) != nil else {
             throw WalletError.invalidMnemonic
         }
+        try requireReadableStores()
 
         // Reject if an existing wallet already tracks this address
         if let existing = wallets.first(where: { $0.cachedPrimaryAddress == trimmedAddress }) {

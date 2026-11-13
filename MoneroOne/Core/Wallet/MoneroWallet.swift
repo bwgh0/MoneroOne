@@ -151,8 +151,7 @@ class MoneroWallet: ObservableObject {
         walletId: String,
         restoreHeight: UInt64 = 0,
         node: MoneroKit.Node? = nil,
-        networkType: MoneroKit.NetworkType = .mainnet,
-        rescanDeviceFile: Bool = false
+        networkType: MoneroKit.NetworkType = .mainnet
     ) async throws {
         let walletNode = node ?? defaultNode(for: networkType)
 
@@ -172,7 +171,6 @@ class MoneroWallet: ObservableObject {
                 expectedPrimaryAddress: file.expectedPrimaryAddress,
                 node: walletNode,
                 networkType: networkType,
-                rescanOldDeviceFile: rescanDeviceFile,
                 reachabilityManager: reachability,
                 logger: nil,
                 moneroCoreLogLevel: 0
@@ -917,29 +915,6 @@ class MoneroWallet: ObservableObject {
     @discardableResult
     func coldKeyImageSync() async -> Bool {
         await kit?.coldKeyImageSync() ?? false
-    }
-
-    /// Every confirmed incoming payment this wallet holds. A Trezor session
-    /// reads it from the view wallet before that wallet stops, then asks
-    /// the device wallet for it (`deviceWalletMisses`).
-    func viewWalletPayments() async -> [MoneroKit.ViewWalletPayment] {
-        guard let kit else { return [] }
-        return await Task.detached { kit.viewWalletPayments() }.value
-    }
-
-    /// True when the file of this device wallet scanned past one of
-    /// `payments` and was not scanned again yet: a file from before the
-    /// larger address table. The session then opens the wallet once more
-    /// with `rescanDeviceFile`. Ask when the wallet is synced.
-    func deviceWalletMisses(_ payments: [MoneroKit.ViewWalletPayment]) async -> Bool {
-        await kit?.deviceWalletMisses(payments) ?? false
-    }
-
-    /// True when this device wallet was scanned again and the device did
-    /// not give its key images since. The balance counts spent outputs
-    /// until the next key image sync.
-    func deviceKeyImagesOwed() async -> Bool {
-        await kit?.deviceKeyImagesOwed() ?? false
     }
 
     var deviceType: MoneroKit.Kit.DeviceType {

@@ -2,7 +2,6 @@ import Combine
 import CryptoKit
 import Network
 import XCTest
-import struct MoneroKit.ViewWalletPayment
 @testable import MoneroOne
 
 /// The node settings a NodeManager reads and writes in UserDefaults. The
@@ -1064,26 +1063,6 @@ private final class SpyWallet: MoneroWallet {
     /// The proxy this wallet opened with. Nil, as with no kit.
     var routeText: String?
     override var proxyText: String? { routeText }
-
-    /// A Trezor session: the payments the view wallet holds, and what the
-    /// FULL wallet says of its file. Empty and false, as with no kit.
-    var payments: [ViewWalletPayment] = []
-    override func viewWalletPayments() async -> [ViewWalletPayment] { payments }
-    var missesPayments = false
-    override func deviceWalletMisses(_ payments: [ViewWalletPayment]) async -> Bool {
-        log("misses \(payments.count)")
-        return missesPayments
-    }
-    var owesKeyImages = false
-    override func deviceKeyImagesOwed() async -> Bool {
-        log("keyImagesOwed")
-        return owesKeyImages
-    }
-    @discardableResult
-    override func coldKeyImageSync() async -> Bool {
-        log("coldKeyImageSync")
-        return false
-    }
 }
 
 /// The order of the steps a test watches.
@@ -1998,86 +1977,6 @@ final class TrezorWalletMatchTests: XCTestCase {
         XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: false, reachedNode: true))
         XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: true, reachedNode: false), "A folder this session made holds nothing to lose")
     }
-
-    /// The pass that scans an old FULL file again can run for a long time.
-    /// When it fails, the file stays: it opened and synced in this session,
-    /// and it holds the tx keys of past sends.
-    func testNoHealInThePassThatScansTheFileAgain() {
-        typealias Manager = WalletManager
-        XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: false, reachedNode: true, rescanning: false))
-        XCTAssertFalse(Manager.healAllowed(after: .matches, sessionMadeFolder: false, reachedNode: true, rescanning: true))
-        XCTAssertFalse(Manager.healAllowed(after: .matches, sessionMadeFolder: true, reachedNode: true, rescanning: true))
-        XCTAssertFalse(Manager.healAllowed(after: .openFailed(error: "failed to get hashes"), sessionMadeFolder: false, reachedNode: true, rescanning: true))
-    }
-
-    /// A FULL file that was scanned again has no key images: the session
-    /// never skips the key image sync then.
-    func testNoKeyImageSkipForAFileThatWasScannedAgain() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        func skips(_ secondsAgo: TimeInterval?, owed: Bool) -> Bool {
-            WalletManager.skipsKeyImageSync(lastSync: secondsAgo.map { now.addingTimeInterval(-$0) }, now: now, keyImagesOwed: owed)
-        }
-        XCTAssertEqual(WalletManager.recentKeyImageSync, 300)
-        XCTAssertTrue(skips(60, owed: false), "the skip of a session soon after a key image sync stays")
-        XCTAssertTrue(skips(299, owed: false))
-        XCTAssertFalse(skips(300, owed: false))
-        XCTAssertFalse(skips(nil, owed: false), "no key image sync yet")
-        XCTAssertFalse(skips(60, owed: true))
-        XCTAssertFalse(skips(0, owed: true))
-        XCTAssertFalse(skips(nil, owed: true))
-    }
-
-    private func row(_ id: String, _ type: MoneroTransaction.TransactionType, to address: String = "", destinations: [MoneroTransactionDestination] = [],
-                     amount: Decimal = 1, confirmations: Int? = 12, height: UInt64? = 100) -> MoneroTransaction {
-        MoneroTransaction(id: id, type: type, amount: amount, fee: Decimal(string: "0.0001")!, address: address, timestamp: Date(timeIntervalSince1970: 1_800_000_000),
-                          confirmations: confirmations, status: .confirmed, memo: nil, blockHeight: height, destinations: destinations)
-    }
-
-    /// wallet2 lists a send with no destination after a second scan of the
-    /// FULL file. The rows saved before still say where it went.
-    func testASavedSendKeepsItsDestinationWhenTheFileNoLongerKnowsIt() {
-        typealias Manager = WalletManager
-        let first = MoneroTransactionDestination(address: walletB, amount: Decimal(string: "1.5")!)
-        let second = MoneroTransactionDestination(address: walletA, amount: Decimal(string: "0.5")!)
-        let saved = [
-            row("sent", .outgoing, to: walletB, destinations: [first, second], amount: 2, confirmations: 3, height: 90),
-            // A row saved before the destinations field: the address only.
-            row("sent long ago", .outgoing, to: walletB),
-            // A send to this wallet: wallet2 lists it as sent and as received.
-            row("to self", .outgoing, to: walletA, destinations: [second]),
-            row("to self", .incoming, to: walletA),
-            row("received", .incoming, to: walletA),
-            row("known", .outgoing, to: walletB, destinations: [first]),
-        ]
-        let scannedAgain = [
-            row("sent", .outgoing, amount: 2, confirmations: 40, height: 91),
-            row("sent long ago", .outgoing),
-            row("to self", .outgoing),
-            row("to self", .incoming, to: walletA),
-            row("received", .incoming, to: walletA),
-            row("known", .outgoing, to: walletA, destinations: [second]),
-            row("never saved", .outgoing),
-            row("new payment", .incoming, to: walletA),
-        ]
-
-        let kept = Manager.keepingKnownDestinations(in: scannedAgain, from: saved)
-
-        XCTAssertEqual(kept.map(\.id), scannedAgain.map(\.id), "the rows and their order are wallet2's")
-        XCTAssertEqual(kept[0], row("sent", .outgoing, to: walletB, destinations: [first, second], amount: 2, confirmations: 40, height: 91),
-                       "the destinations of the saved row, every other value from wallet2")
-        XCTAssertEqual(kept[1], row("sent long ago", .outgoing, to: walletB))
-        XCTAssertEqual(kept[2], row("to self", .outgoing, to: walletA, destinations: [second]))
-        XCTAssertEqual(kept[3], scannedAgain[3], "a received row is never changed")
-        XCTAssertEqual(kept[4], scannedAgain[4])
-        XCTAssertEqual(kept[5], scannedAgain[5], "wallet2 knows this destination: its own value stays")
-        XCTAssertEqual(kept[6], scannedAgain[6], "no saved row: nothing to keep")
-        XCTAssertEqual(kept[7], scannedAgain[7])
-
-        XCTAssertEqual(Manager.keepingKnownDestinations(in: scannedAgain, from: []), scannedAgain)
-        XCTAssertEqual(Manager.keepingKnownDestinations(in: [], from: saved), [])
-        // A received row with the hash of a send gives the send no address.
-        XCTAssertEqual(Manager.keepingKnownDestinations(in: [row("x", .outgoing)], from: [row("x", .incoming, to: walletA)]), [row("x", .outgoing)])
-    }
 }
 
 /// A Trezor session with a FULL wallet that no wallet2 and no device back.
@@ -2382,109 +2281,6 @@ final class TrezorSessionWalletCheckTests: XCTestCase {
         XCTAssertTrue(manager.isUnlocked)
         XCTAssertEqual(manager.hardwareSessionState, .idle)
         manager.lock()
-    }
-
-    // MARK: - The one rescan of an old FULL file (R-IB5)
-
-    /// A FULL wallet of this entry that syncs: it reports a scan, then the
-    /// synced state. The session is cancelled at the key image sync, so a
-    /// test ends there.
-    private func syncingFullWallet(_ manager: WalletManager, events: EventLog, name: String) -> SpyWallet {
-        let wallet = SpyWallet()
-        wallet.openedAddress = walletA
-        wallet.log = { [weak manager, weak wallet] step in
-            events.add("\(name) \(step)")
-            switch step {
-            case "startSync":
-                wallet?.syncState = .syncing(progress: 50, remaining: 10)
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    wallet?.syncState = .synced
-                }
-            case "coldKeyImageSync":
-                manager?.cancelHardwareSession()
-            default:
-                break
-            }
-        }
-        return wallet
-    }
-
-    private let farPayment = ViewWalletPayment(hash: String(repeating: "a", count: 64), height: 3_412_400, addressIndex: 150)
-
-    /// The FULL file is from before the larger address table and lacks a
-    /// payment that the view wallet holds: FULL stops and opens once more
-    /// (wallet2 then scans the file again), and the key image sync runs,
-    /// also soon after the last one. The file stays.
-    func testAFullFileThatLacksAViewPaymentOpensAgainOnceAndOwesItsKeyImages() async throws {
-        let (manager, viewAgain) = await managerRunning()
-        try makeFullFolder()
-        try XCTUnwrap(manager.moneroWallet as? SpyWallet).payments = [farPayment]
-        // A key image sync a moment ago: a session skips the next one.
-        manager.saveHardwareSnapshotsForTesting(walletId: info.id, balance: 1, transactions: [])
-        let events = EventLog()
-        var opens = 0
-        manager.openFullWalletForTesting = { [self] _ in
-            opens += 1
-            let wallet = syncingFullWallet(manager, events: events, name: "full\(opens)")
-            // The second wallet says yes too: no third open comes of it.
-            wallet.missesPayments = true
-            wallet.owesKeyImages = opens == 2
-            return wallet
-        }
-
-        await manager.runHardwareSyncSession()
-
-        XCTAssertEqual(opens, 2, "one more open, and only one")
-        XCTAssertEqual(events.items, [
-            "full1 startSync", "full1 misses 1", "full1 stop", "full1 stopped",
-            "full2 startSync", "full2 keyImagesOwed", "full2 coldKeyImageSync", "full2 stop", "full2 stopped",
-        ])
-        XCTAssertTrue(fullFolderExists, "the FULL file stays, with the tx keys of its past sends")
-        XCTAssertTrue(manager.moneroWallet === viewAgain, "the view wallet of this entry runs again")
-        XCTAssertEqual(manager.hardwareSessionState, .idle)
-    }
-
-    /// A FULL file that lacks no payment: one open, as before.
-    func testAFullFileThatLacksNoPaymentOpensOnce() async throws {
-        let (manager, viewAgain) = await managerRunning()
-        try makeFullFolder()
-        try XCTUnwrap(manager.moneroWallet as? SpyWallet).payments = [farPayment]
-        let events = EventLog()
-        var opens = 0
-        manager.openFullWalletForTesting = { [self] _ in
-            opens += 1
-            return syncingFullWallet(manager, events: events, name: "full\(opens)")
-        }
-
-        await manager.runHardwareSyncSession()
-
-        XCTAssertEqual(opens, 1)
-        XCTAssertEqual(events.items, ["full1 startSync", "full1 misses 1", "full1 keyImagesOwed", "full1 coldKeyImageSync", "full1 stop", "full1 stopped"])
-        XCTAssertTrue(fullFolderExists)
-        XCTAssertTrue(manager.moneroWallet === viewAgain)
-    }
-
-    /// The first session of a wallet: wallet2 makes the FULL file in this
-    /// session, with the larger address table from its first block. The
-    /// session does not read the view wallet's payments for it.
-    func testTheFirstSessionOfAWalletAsksForNoPayments() async throws {
-        let (manager, viewAgain) = await managerRunning()
-        try XCTUnwrap(manager.moneroWallet as? SpyWallet).payments = [farPayment]
-        let events = EventLog()
-        var opens = 0
-        manager.openFullWalletForTesting = { [self] _ in
-            opens += 1
-            // wallet2 makes the FULL file in this session.
-            try makeFullFolder()
-            return syncingFullWallet(manager, events: events, name: "full\(opens)")
-        }
-
-        await manager.runHardwareSyncSession()
-
-        XCTAssertEqual(opens, 1)
-        XCTAssertEqual(events.items.prefix(2), ["full1 startSync", "full1 misses 0"], "a file made in this session lacks nothing: the view wallet's list is not read")
-        XCTAssertTrue(manager.moneroWallet === viewAgain)
     }
 }
 

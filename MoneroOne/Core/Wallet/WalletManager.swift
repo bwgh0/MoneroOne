@@ -392,11 +392,7 @@ class WalletManager: ObservableObject {
     /// answer (no route while tor starts, a dead node, no network) says
     /// nothing about the file. After an open that failed at the file there
     /// is no wallet to ask the node, so `reachedNode` does not count.
-    nonisolated static func healAllowed(after check: DeviceWalletCheck, sessionMadeFolder: Bool, reachedNode: Bool, rescanning: Bool = false) -> Bool {
-        // The pass that scans an old FULL file again: the file opened and
-        // synced a moment ago, and it holds the tx keys of past sends. A
-        // long scan that fails says nothing against the file.
-        guard !rescanning else { return false }
+    nonisolated static func healAllowed(after check: DeviceWalletCheck, sessionMadeFolder: Bool, reachedNode: Bool) -> Bool {
         guard !sessionMadeFolder else { return true }
         guard case .openFailed(let error) = check else { return reachedNode }
         return error.range(of: "device", options: .caseInsensitive) == nil
@@ -708,13 +704,6 @@ class WalletManager: ObservableObject {
         //    the device never asked.
         await EnvelopeRuntime.shared.beginHardwareSession()
 
-        // The payments VIEW holds, read before VIEW stops. A FULL file from
-        // before the larger address table can lack one of them (see the
-        // rescan below). A FULL file that this session makes lacks none.
-        let viewPayments = Self.walletCacheExists(walletId: deviceWalletId)
-            ? await moneroWallet?.viewWalletPayments() ?? []
-            : []
-
         // 1. Stop VIEW so KitManager has a free slot for FULL.
         cancellables.removeAll()
         if let oldWallet = moneroWallet {
@@ -755,8 +744,6 @@ class WalletManager: ObservableObject {
         // keys of past sends: the session deletes it only in the heal.
         var sessionMadeFullFolder = !Self.walletCacheExists(walletId: deviceWalletId)
         var deviceCheck = DeviceWalletCheck.noAnswer
-        // True in the one pass that scans an old FULL file again.
-        var rescanAsked = false
         #if DEBUG
         let openFullForTesting = openFullWalletForTesting
         #else
@@ -772,8 +759,7 @@ class WalletManager: ObservableObject {
                         deviceName: "Trezor",
                         walletId: deviceWalletId,
                         restoreHeight: active.restoreHeight,
-                        networkType: networkType,
-                        rescanDeviceFile: rescanAsked
+                        networkType: networkType
                     )
                 }
             } catch {
@@ -801,8 +787,7 @@ class WalletManager: ObservableObject {
                 TrezorLog.log("[Session] the FULL file on disk is another wallet's (healed before: %@)", healedFullCache ? "yes" : "no")
                 let openError = fullWallet.deviceOpenError
                 await fullWallet.stopAsync()
-                // Never in the rescan pass: the same file matched a moment ago.
-                guard !healedFullCache, !rescanAsked else {
+                guard !healedFullCache else {
                     await failSessionAndRestoreView(message: String(localized: "Couldn't open device wallet: \(openError)"), viewKeys: viewKeys, lockCount: openLockCount)
                     return
                 }
@@ -845,25 +830,6 @@ class WalletManager: ObservableObject {
 
             do {
                 try await waitForSyncedOrThrow(fullWallet, timeout: 600)
-                // A FULL file from before the larger address table scanned
-                // past each payment to an address 20 or more places ahead,
-                // and wallet2 never looks at a scanned block again: the file
-                // would never count that payment, and no Trezor send could
-                // spend it. VIEW holds the payment. So FULL stops and opens
-                // once more, and wallet2 scans the file again. The file, the
-                // tx keys of past sends and the pairing stay. Once per file,
-                // and at most once in a session.
-                if !rescanAsked, await fullWallet.deviceWalletMisses(viewPayments) {
-                    rescanAsked = true
-                    TrezorLog.log("[Session] the FULL file lacks a payment that VIEW holds: FULL opens again and scans the file again")
-                    await fullWallet.stopAsync()
-                    if hardwareSessionCancelled {
-                        await endCancelledSession(viewKeys: viewKeys, lockCount: openLockCount)
-                        return
-                    }
-                    fullWallet = MoneroWallet()
-                    continue
-                }
                 break
             } catch {
                 // Cancel: stop FULL (it may still wait for the kit slot) and
@@ -891,11 +857,10 @@ class WalletManager: ObservableObject {
                     return
                 }
 
-                let mayHeal = Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder, reachedNode: reachedNode, rescanning: rescanAsked)
+                let mayHeal = Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder, reachedNode: reachedNode)
                 if !mayHeal {
                     var why = "the node never answered"
                     if case .openFailed = deviceCheck { why = "the open failed at the device" }
-                    if rescanAsked { why = "the file is in its second scan" }
                     TrezorLog.log("[Session] no heal: %@, the FULL file stays", why)
                 }
                 if !healedFullCache, mayHeal {
@@ -935,23 +900,16 @@ class WalletManager: ObservableObject {
         //    usable without key images anyway), so the user just
         //    loses access to *unconfirmed-since-last-sync* funds
         //    on this send, not a correctness problem.
-        //    The 300s window (`recentKeyImageSync`) matches the BLE
-        //    warm-window — same "recent enough to skip the slow path"
-        //    semantics.
-        //    No skip for a FULL file that was scanned again: it lost its
-        //    key images with the scan state, and until the device gives
-        //    them again FULL counts spent outputs in its balance.
-        let keyImagesOwed = await fullWallet.deviceKeyImagesOwed()
-        if keyImagesOwed {
-            TrezorLog.log("[Session] the FULL file was scanned again: the key image sync runs")
-        }
+        //    The 300s window matches the BLE warm-window — same
+        //    "recent enough to skip the slow path" semantics.
         if hardwareSessionCancelled {
             await fullWallet.stopAsync()
             await endCancelledSession(viewKeys: viewKeys, lockCount: openLockCount)
             return
         }
+        let recentKICutoff: TimeInterval = 300
         let lastKISync = loadHardwareBalanceSnapshot(walletId: active.id)?.savedAt
-        let skipKI = Self.skipsKeyImageSync(lastSync: lastKISync, now: Date(), keyImagesOwed: keyImagesOwed)
+        let skipKI = lastKISync.map { Date().timeIntervalSince($0) < recentKICutoff } ?? false
         if skipKI {
             TrezorLog.log("[Session] skipping coldKeyImageSync (last sync %.1fs ago)",
                           Date().timeIntervalSince(lastKISync!))
@@ -1032,11 +990,7 @@ class WalletManager: ObservableObject {
         //    yet on the published property when we snapshot. The
         //    direct kit read is synchronous and includes the new
         //    pending tx wallet2 just committed.
-        // A FULL file that was scanned again (or made again) no longer knows
-        // where its past sends went: the rows saved before still do.
-        let snapshotTxs = Self.keepingKnownDestinations(
-            in: await fullWallet.fetchTransactionsBlocking(),
-            from: loadHardwareTxSnapshot(walletId: active.id))
+        let snapshotTxs = await fullWallet.fetchTransactionsBlocking()
         saveHardwareTxSnapshot(snapshotTxs, walletId: active.id)
         TrezorLog.log("[Session] snapshot saved (%d txs)", snapshotTxs.count)
 
@@ -1103,49 +1057,6 @@ class WalletManager: ObservableObject {
         if hardwareSessionCancelled { hardwareSessionState = .idle }
         TrezorLog.log("[Session] session complete (warm window started)")
         DiagnosticLog.shared.log("Trezor session complete")
-    }
-
-    /// The longest time since the last key image sync that lets a session
-    /// skip the next one. It matches the BLE warm window.
-    nonisolated static let recentKeyImageSync: TimeInterval = 300
-
-    /// True when a session may skip the key image sync: one ran in the last
-    /// `recentKeyImageSync` seconds, and the FULL file was not scanned again
-    /// since (`keyImagesOwed`).
-    nonisolated static func skipsKeyImageSync(lastSync: Date?, now: Date, keyImagesOwed: Bool) -> Bool {
-        guard !keyImagesOwed, let lastSync else { return false }
-        return now.timeIntervalSince(lastSync) < recentKeyImageSync
-    }
-
-    /// The rows a session saves: `new`, and for each sent transaction that
-    /// has no destination in `new`, the destinations that `old` (the rows
-    /// saved before) holds for the same transaction. wallet2 knows where a
-    /// send went only in the file that made it. After a second scan of the
-    /// file, or a new file, it lists the send with no destination, and the
-    /// chain cannot give one back.
-    nonisolated static func keepingKnownDestinations(in new: [MoneroTransaction], from old: [MoneroTransaction]) -> [MoneroTransaction] {
-        var known: [String: MoneroTransaction] = [:]
-        for row in old where row.type == .outgoing && !(row.address.isEmpty && row.destinations.isEmpty) {
-            known[row.id] = row
-        }
-        guard !known.isEmpty else { return new }
-        return new.map { row in
-            guard row.type == .outgoing, row.address.isEmpty, row.destinations.isEmpty, let before = known[row.id] else { return row }
-            return MoneroTransaction(
-                id: row.id,
-                type: row.type,
-                amount: row.amount,
-                fee: row.fee,
-                address: before.address,
-                timestamp: row.timestamp,
-                confirmations: row.confirmations,
-                status: row.status,
-                memo: row.memo,
-                blockHeight: row.blockHeight,
-                destinations: before.destinations,
-                subaddressIndex: row.subaddressIndex
-            )
-        }
     }
 
     private func waitForSyncedOrThrow(_ wallet: MoneroWallet, timeout: TimeInterval) async throws {

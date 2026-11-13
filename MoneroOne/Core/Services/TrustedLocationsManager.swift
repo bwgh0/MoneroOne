@@ -227,10 +227,11 @@ class TrustedLocationsManager: NSObject, ObservableObject {
 
     // MARK: - Init
 
-    private override init() {
+    /// `store` and `gate`: tests pass fakes. The app uses `shared`.
+    init(store: TrustedLocationStore = TrustedLocationStore(), gate: ProtectedData = .shared) {
         let raw = UserDefaults.standard.string(forKey: "trustedLocationMode") ?? TrustedLocationMode.warnOnly.rawValue
         self.syncMode = TrustedLocationMode(rawValue: raw) ?? .warnOnly
-        self.store = TrustedLocationStore()
+        self.store = store
         super.init()
         loadLocations()
         // A launch before the first unlock (a geofence event after a
@@ -240,6 +241,16 @@ class TrustedLocationsManager: NSObject, ObservableObject {
             object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.reloadIfPending() }
+        }
+        // The gate can also open with no unlock notice, when the app comes
+        // on screen. UserDefaults gave nothing before: read the mode again.
+        gate.whenAvailable { [weak self] late in
+            guard late, let self else { return }
+            if let raw = UserDefaults.standard.string(forKey: "trustedLocationMode"),
+               let mode = TrustedLocationMode(rawValue: raw), mode != self.syncMode {
+                self.syncMode = mode
+            }
+            self.reloadIfPending()
         }
     }
 
@@ -381,6 +392,10 @@ class TrustedLocationsManager: NSObject, ObservableObject {
     /// Check if sync should be blocked based on current location and user settings
     /// Returns true if sync should be BLOCKED, false if sync is allowed
     func shouldBlockSync() -> Bool {
+        // The stored list did not load, so the zone is not known: Block
+        // Sync blocks. Before the first unlock the mode is not known either.
+        if loadPending { return syncMode == .blockSync || !store.protectedDataAvailable() }
+
         // If no trusted locations configured, never block
         guard hasTrustedLocations else { return false }
 

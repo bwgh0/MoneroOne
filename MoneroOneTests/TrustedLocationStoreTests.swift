@@ -199,6 +199,108 @@ final class TrustedLocationStoreTests: XCTestCase {
     }
 }
 
+// MARK: - R-IA2: the list loads when the gate opens late
+
+/// A process that started before the first unlock makes the manager while
+/// the gate (`ProtectedData`) is shut. The gate can open with no unlock
+/// notice (the app comes on screen). The list must load then, and until it
+/// loads "Block Sync" must block: the zone is not known.
+@MainActor
+final class TrustedLocationsLateLoadTests: XCTestCase {
+
+    private let modeKey = "trustedLocationMode"
+    private var modeBefore: Any?
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var fake: FakeKeychain!
+
+    private let home = TrustedLocation(
+        name: "Home", coordinate: CLLocationCoordinate2D(latitude: 37.7749, longitude: -122.4194), radius: 500)
+
+    override func setUp() async throws {
+        modeBefore = UserDefaults.standard.object(forKey: modeKey)
+        UserDefaults.standard.removeObject(forKey: modeKey)
+        suiteName = "TrustedLocationsLateLoadTests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        fake = FakeKeychain()
+        // A saved list of one location.
+        XCTAssertTrue(TrustedLocationStore(keychain: fake.keychain, defaults: defaults, protectedDataAvailable: { true }).save([home]))
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.set(modeBefore, forKey: modeKey)
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    private func manager(gate: ProtectedData) -> TrustedLocationsManager {
+        let store = TrustedLocationStore(keychain: fake.keychain, defaults: defaults, protectedDataAvailable: { gate.isAvailable })
+        return TrustedLocationsManager(store: store, gate: gate)
+    }
+
+    func testTheListLoadsWhenTheGateOpensWithNoUnlockNotice() {
+        var answers = false
+        let gate = ProtectedData(keychainAnswers: { answers }, defaultsAnswer: { true }, center: nil)
+        let manager = manager(gate: gate)
+        XCTAssertEqual(manager.trustedLocations, [], "the gate is shut: nothing loads yet")
+
+        // The app comes on screen. No unlock notice reaches the manager.
+        answers = true
+        gate.recheck()
+        XCTAssertEqual(manager.trustedLocations, [home], "the stored list did not load when the gate opened")
+        XCTAssertEqual(fake.item.flatMap { try? JSONDecoder().decode([TrustedLocation].self, from: $0) }, [home], "the stored list is as it was")
+
+        // No position yet: outside, as for a list that loaded at launch.
+        manager.syncMode = .blockSync
+        XCTAssertTrue(manager.shouldBlockSync())
+        manager.syncMode = .warnOnly
+        XCTAssertFalse(manager.shouldBlockSync())
+    }
+
+    /// The mode was read while UserDefaults gave nothing. It is read again
+    /// when the gate opens.
+    func testTheModeIsReadAgainWhenTheGateOpens() {
+        var answers = false
+        let gate = ProtectedData(keychainAnswers: { answers }, defaultsAnswer: { true }, center: nil)
+        let manager = manager(gate: gate)
+        XCTAssertEqual(manager.syncMode, .warnOnly, "UserDefaults gave no mode")
+
+        // After the unlock UserDefaults gives the saved mode.
+        UserDefaults.standard.set(TrustedLocationMode.blockSync.rawValue, forKey: modeKey)
+        answers = true
+        gate.recheck()
+        XCTAssertEqual(manager.syncMode, .blockSync)
+        XCTAssertTrue(manager.shouldBlockSync(), "Block Sync with a list and no position blocks")
+    }
+
+    /// While the gate is shut neither the list nor the mode is known.
+    func testSyncIsBlockedWhileTheGateIsShut() {
+        let gate = ProtectedData(keychainAnswers: { false }, defaultsAnswer: { true }, center: nil)
+        let manager = manager(gate: gate)
+        XCTAssertEqual(manager.syncMode, .warnOnly)
+        XCTAssertTrue(manager.shouldBlockSync(), "cannot read must not mean no trusted location")
+    }
+
+    /// The gate is open and the Keychain gives no answer: the mode is
+    /// known, the list is not. Block Sync blocks. Warn Only never blocks.
+    func testBlockSyncBlocksWhileTheKeychainDoesNotGiveTheList() {
+        let gate = ProtectedData(keychainAnswers: { true }, defaultsAnswer: { true }, center: nil)
+        fake.failsReads = true
+        let manager = manager(gate: gate)
+        XCTAssertEqual(manager.trustedLocations, [])
+        XCTAssertFalse(manager.shouldBlockSync(), "Warn Only never blocks")
+        manager.syncMode = .blockSync
+        XCTAssertTrue(manager.shouldBlockSync(), "the list did not load: the zone is not known")
+
+        // A list that loaded as empty still never blocks.
+        fake.failsReads = false
+        fake.item = nil
+        defaults.set(false, forKey: TrustedLocationStore.inKeychainKey)
+        let empty = self.manager(gate: gate)
+        empty.syncMode = .blockSync
+        XCTAssertFalse(empty.shouldBlockSync(), "no trusted location: never block")
+    }
+}
+
 /// One Keychain item in memory.
 private final class FakeKeychain {
     var item: Data?

@@ -2233,6 +2233,36 @@ final class TrezorSessionWalletCheckTests: XCTestCase {
         XCTAssertTrue(manager.moneroWallet === viewAgain)
     }
 
+    /// R-IF2: the file is still another wallet's after the one heal. The
+    /// session fails with wallet2's mismatch text, which ends with two full
+    /// addresses. The screen and the diagnostic log get the text without
+    /// them: the log export says it never holds a wallet address.
+    func testAMismatchAfterTheHealKeepsTheAddressesOutOfTheLog() async throws {
+        try makeFullFolder()
+        let (manager, _) = await managerRunning()
+        DiagnosticLog.shared.clear()
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] _ in
+            opens += 1
+            return fullWallet(manager, events: events, opened: walletB, openError: mismatch(device: walletA, file: walletB))
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(opens, 2, "one heal, then the session fails")
+        guard case .failed(let message, _) = manager.lastHardwareSessionOutcome else {
+            return XCTFail("the session fails, got \(String(describing: manager.lastHardwareSessionOutcome))")
+        }
+        XCTAssertTrue(message.contains("does not match wallet address"), message)
+        let log = DiagnosticLog.shared.export()
+        XCTAssertTrue(log.contains("Trezor session failed"))
+        for address in [walletA, walletB] {
+            XCTAssertFalse(message.contains(address), message)
+            XCTAssertFalse(log.contains(address), "no full address in the diagnostic log")
+        }
+    }
+
     /// The control: this wallet's Trezor goes on to the sync.
     func testThisWalletsTrezorGoesOnToTheSync() async throws {
         try makeFullFolder()

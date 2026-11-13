@@ -355,6 +355,14 @@ class WalletManager: ObservableObject {
         !deviceAddress.isEmpty && deviceAddress == walletAddress
     }
 
+    /// wallet2's open error up to its "Device address:" part. The mismatch
+    /// text ends with two full addresses, and this text goes on screen and
+    /// into the diagnostic log, which never holds a wallet address.
+    nonisolated static func deviceOpenErrorWithoutAddresses(_ openError: String) -> String {
+        guard let marker = openError.range(of: "Device address:", options: .caseInsensitive) else { return openError }
+        return String(openError[..<marker.lowerBound]).trimmingCharacters(in: .whitespaces)
+    }
+
     /// wallet2 refuses a device wallet's file when the connected device
     /// gives another address: "Device wallet does not match wallet address.
     /// ... Device address: <device>, wallet address: <file>".
@@ -792,7 +800,7 @@ class WalletManager: ObservableObject {
                 // The file is not this wallet's: this wallet's Trezor makes
                 // it again, once.
                 TrezorLog.log("[Session] the FULL file on disk is another wallet's (healed before: %@)", healedFullCache ? "yes" : "no")
-                let openError = fullWallet.deviceOpenError
+                let openError = Self.deviceOpenErrorWithoutAddresses(fullWallet.deviceOpenError)
                 await fullWallet.stopAsync()
                 guard !healedFullCache else {
                     await failSessionAndRestoreView(message: String(localized: "Couldn't open device wallet: \(openError)"), viewKeys: viewKeys, lockCount: openLockCount)
@@ -900,7 +908,7 @@ class WalletManager: ObservableObject {
             TrezorLog.log("[Session] FULL synced after a failed open, and its address is %@",
                           fullWallet.openedPrimaryAddress.isEmpty ? "empty" : "another wallet's")
             await fullWallet.stopAsync()
-            await failSessionAndRestoreView(message: String(localized: "Couldn't open device wallet: \(openError)"), viewKeys: viewKeys, lockCount: openLockCount)
+            await failSessionAndRestoreView(message: String(localized: "Couldn't open device wallet: \(Self.deviceOpenErrorWithoutAddresses(openError))"), viewKeys: viewKeys, lockCount: openLockCount)
             return
         }
 

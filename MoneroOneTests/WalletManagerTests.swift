@@ -892,6 +892,53 @@ final class NeedsRestoreTests: XCTestCase {
         try assertTheWidgetFileHoldsNoWallet()
     }
 
+    /// A widget save that left the main thread before Remove All writes
+    /// after it. The removed wallet's balance and transactions stay out of
+    /// the file: nothing writes it again until a new wallet syncs.
+    func testAWidgetSaveInFlightWritesNothingAfterRemoveAll() async throws {
+        _ = try addSeedWallets(["A"])
+        let manager = WalletManager()
+        try putAWalletInTheWidgetFile()
+        defer { WidgetDataManager.shared.update { WalletManager.clearWidgetWallet(&$0) } }
+        manager.balance = 5
+
+        let held = expectation(description: "the save left the main thread")
+        let release = DispatchSemaphore(value: 0)
+        manager.widgetSaveHoldForTesting = {
+            held.fulfill()
+            release.wait()
+        }
+        let saved = expectation(description: "the save ended")
+        manager.saveWidgetData(enabled: true) { saved.fulfill() }
+        await fulfillment(of: [held], timeout: 5)
+
+        manager.deleteAllWallets()
+        try assertTheWidgetFileHoldsNoWallet()
+
+        release.signal()
+        await fulfillment(of: [saved], timeout: 5)
+        try assertTheWidgetFileHoldsNoWallet()
+    }
+
+    /// A save that starts after the removal writes as before (the next
+    /// wallet's values).
+    func testAWidgetSaveAfterARemovalWrites() async throws {
+        _ = try addSeedWallets(["A", "B"])
+        let manager = WalletManager()
+        try putAWalletInTheWidgetFile()
+        defer { WidgetDataManager.shared.update { WalletManager.clearWidgetWallet(&$0) } }
+        manager.deleteAllWallets()
+        try assertTheWidgetFileHoldsNoWallet()
+
+        manager.balance = 3
+        let saved = expectation(description: "the save ended")
+        manager.saveWidgetData(enabled: true) { saved.fulfill() }
+        await fulfillment(of: [saved], timeout: 5)
+
+        XCTAssertEqual(WidgetDataManager.shared.load()?.balance, 3)
+        XCTAssertEqual(WidgetDataManager.shared.load()?.isEnabled, true)
+    }
+
     func testRemovingTheActiveWalletClearsTheWidgetFile() throws {
         let made = try addSeedWallets(["A", "B"])
         // The other wallet needs restore, so no wallet opens next.

@@ -6,6 +6,7 @@ import HdWalletKit
 import MoneroKit
 import CMonero
 import WidgetKit
+import os
 
 @MainActor
 class WalletManager: ObservableObject {
@@ -1803,6 +1804,9 @@ class WalletManager: ObservableObject {
         currentPin = pin
     }
 
+    /// Tests hold a widget save here: it has left the main thread and has
+    /// not written the file yet.
+    var widgetSaveHoldForTesting: (@Sendable () -> Void)?
     /// Tests set what a hardware session signed.
     func setHardwareSentAmountForTesting(_ amount: Decimal?) {
         hardwareSentAmount = amount
@@ -1810,6 +1814,9 @@ class WalletManager: ObservableObject {
     #endif
     private var isRefreshing = false
     private var widgetReloadTask: Task<Void, Never>?
+    /// Counts the removals of the widgets' wallet, for any thread. A widget
+    /// save compares it before it writes.
+    private let widgetWalletRemovals = OSAllocatedUnfairLock(initialState: 0)
     /// Index of the subaddress that receive-address rotation or New Address
     /// just derived and selected; cleared once the kit lists it. See
     /// `reconcileReceiveAddress`.
@@ -3652,8 +3659,16 @@ class WalletManager: ObservableObject {
         let snapSyncState = syncState
         let snapTransactions = isEnabled ? mergedTransactions : []
         let snapIsTestnet = isTestnet
+        let removals = widgetWalletRemovals
+        let snapRemovals = removals.withLock { $0 }
+        #if DEBUG
+        let holdForTesting = widgetSaveHoldForTesting
+        #else
+        let holdForTesting: (@Sendable () -> Void)? = nil
+        #endif
 
         DispatchQueue.global(qos: .utility).async {
+            holdForTesting?()
             let formatter = NumberFormatter()
             formatter.locale = .numbers
             formatter.numberStyle = .decimal
@@ -3673,6 +3688,9 @@ class WalletManager: ObservableObject {
             let recentTransactions = Self.widgetTransactions(from: snapTransactions, formatter: formatter)
 
             WidgetDataManager.shared.update { widgetData in
+                // The wallet was removed after this save left the main
+                // thread: its balance and transactions stay out.
+                guard removals.withLock({ $0 }) == snapRemovals else { return }
                 Self.setWidgetWallet(
                     &widgetData,
                     enabled: isEnabled,
@@ -3745,6 +3763,9 @@ class WalletManager: ObservableObject {
     private func removeWalletFromWidgets() {
         widgetReloadTask?.cancel()
         widgetReloadTask = nil
+        // Before the clear: a save in flight that writes after it sees the
+        // new count.
+        widgetWalletRemovals.withLock { $0 += 1 }
         WidgetDataManager.shared.update { Self.clearWidgetWallet(&$0) }
         WidgetCenter.shared.reloadAllTimelines()
     }

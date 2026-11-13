@@ -1893,6 +1893,34 @@ final class SeedResetSyncTests: XCTestCase {
         XCTAssertEqual(manager.primaryAddress, "address-of-A")
     }
 
+    /// R-IE4: the app locks while the address check of a phrase has the
+    /// wallet stopped. The stop blanked the shown address and balance. The
+    /// lock keeps the wallet's stored address and balance: the Needs Restore
+    /// match and the view-only duplicate check read them.
+    func testALockDuringTheAddressCheckKeepsTheStoredAddress() async throws {
+        var a = try seedWallet("A")
+        a.cachedPrimaryAddress = "address-of-A"
+        a.cachedBalance = 5
+        let running = SpyWallet()
+        running.mainAddress = "address-of-A"
+        let manager = WalletManager()
+        manager.wallets = [a]
+        manager.activeWallet = a
+        manager.openWalletForTesting = { _ in running }
+        try await manager.unlock(pin: pin)
+        XCTAssertTrue(manager.moneroWallet === running)
+
+        // The address check stops the wallet, then the app locks.
+        await manager.suspendActiveWalletForPairing()
+        XCTAssertEqual(manager.primaryAddress, "")
+        manager.lock()
+
+        let stored = try XCTUnwrap(manager.wallets.first { $0.id == a.id })
+        XCTAssertEqual(stored.cachedPrimaryAddress, "address-of-A")
+        XCTAssertEqual(stored.cachedBalance, 5)
+        XCTAssertEqual(manager.activeWallet?.cachedPrimaryAddress, "address-of-A")
+    }
+
     /// R-IF1: a payment-link check starts while the reset opens the wallet
     /// again. The suspend waits for that open and stops its wallet, so the
     /// reset's wallet never runs beside the envelope wallet (it would hold

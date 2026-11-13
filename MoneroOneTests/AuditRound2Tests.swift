@@ -518,6 +518,20 @@ final class ChangePinKillTests: XCTestCase {
         XCTAssertNotNil(ended[newPin], "A kill in the middle of the put-back ends on the new PIN")
     }
 
+    /// One item that cannot be written at all (not in the change, not in the
+    /// put-back, not at the next launch): every wallet stays on the old PIN,
+    /// and no change is left for a launch to write half of.
+    func testAnItemThatCannotBeWrittenLeavesEveryWalletOnTheOldPin() throws {
+        let f = try addThreeWallets()
+        let failing = "one.monero.MoneroOne.wallet.\(f.passphraseId.uuidString).seed"
+        KeychainStorage.failWriteForTesting = { $0 == failing }
+        XCTAssertThrowsError(try WalletManager().changePIN(from: oldPin, to: newPin))
+
+        KeychainStorage.relaunchForTesting()
+        XCTAssertEqual(try pinThatOpensEveryWallet(f, "an item that cannot be written"), oldPin)
+        XCTAssertEqual(lockScreenLength(), oldPin.count)
+    }
+
     /// The process dies again while the next launch finishes the change.
     func testAKillWhileACutOffChangeIsFinishedEndsOnTheNewPin() throws {
         let f = try addThreeWallets()
@@ -631,5 +645,302 @@ final class ChangePinKillTests: XCTestCase {
         XCTAssertEqual(keychain.walletItemSizesForTesting(walletId: f.viewOnlyId), [:])
         XCTAssertTrue(try keychain.getSeed(pin: newPin, walletId: f.plainId) == f.plainWords)
         XCTAssertFalse(keychain.hasPendingPinChangeForTesting)
+    }
+}
+
+// MARK: - Other saves over a wallet's stored keys, cut off by a process kill
+
+/// The writers of a wallet's stored keys other than Change PIN: Restore of a
+/// wallet marked "Needs restore" (it writes over the items the wallet still
+/// holds), and a save over a complete wallet. A process kill at any Keychain
+/// write must never leave a wallet that reads as complete and that no PIN
+/// opens.
+@MainActor
+final class WalletKeysSaveKillTests: XCTestCase {
+
+    private let pin = "123456"
+    private let otherPin = "654321"
+    private let keychain = KeychainStorage()
+    private let store = WalletStore()
+    /// A real mainnet address (the Monero general fund).
+    private let realAddress = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
+    private let viewKey = String(repeating: "ab", count: 32)
+    private var lengthBefore: Any?
+
+    override func setUp() async throws {
+        UserDefaults.standard.set(false, forKey: "isTestnet")
+        lengthBefore = UserDefaults.standard.object(forKey: "preferredPINLength")
+        KeychainStorage.failWriteForTesting = nil
+        KeychainStorage.relaunchForTesting()
+        WalletManager().deleteAllWallets()
+        keychain.resetFailedAttempts()
+    }
+
+    override func tearDown() async throws {
+        KeychainStorage.failWriteForTesting = nil
+        KeychainStorage.relaunchForTesting()
+        keychain.settlePinChange()
+        WalletManager().deleteAllWallets()
+        keychain.deleteBiometricPin()
+        keychain.resetFailedAttempts()
+        UserDefaults.standard.set(lengthBefore, forKey: "preferredPINLength")
+        UserDefaults.standard.removeObject(forKey: "isTestnet")
+    }
+
+    // MARK: - Fixture
+
+    private struct Made {
+        let id: UUID
+        let words: [String]
+        /// The words the user wrote down, for a wallet with a passphrase.
+        let written: [String]?
+    }
+
+    /// One seed wallet under `pin`, the only wallet in the list.
+    private func addWallet(passphrase: Bool = false) throws -> Made {
+        let manager = WalletManager()
+        manager.deleteAllWallets()
+        if passphrase {
+            let created = try SeedPassphraseDerivation.create(words: manager.generatePolyseed(), passphrase: "correct horse battery")
+            try manager.addWallet(name: "Passphrase", mnemonic: created.walletWords, pin: pin, displayMnemonic: created.displayWords)
+            return Made(id: try XCTUnwrap(manager.activeWallet?.id), words: created.walletWords, written: created.displayWords)
+        }
+        let words = manager.generatePolyseed()
+        try manager.addWallet(name: "Plain", mnemonic: words, pin: pin)
+        return Made(id: try XCTUnwrap(manager.activeWallet?.id), words: words, written: nil)
+    }
+
+    private func account(_ id: UUID, _ suffix: String) -> String {
+        "one.monero.MoneroOne.wallet.\(id.uuidString).\(suffix)"
+    }
+
+    private enum End { case needsRestore, restored }
+
+    /// The wallet after the next launch: still "Needs restore", or open
+    /// with `pin` to the right words. Fails for a wallet that reads as
+    /// complete and that the PIN does not open. Words are never printed.
+    private func endAfterRelaunch(_ w: Made, _ note: String, file: StaticString = #filePath, line: UInt = #line) throws -> End {
+        KeychainStorage.failWriteForTesting = nil
+        KeychainStorage.relaunchForTesting()
+        let relaunched = WalletManager()
+        let fresh = KeychainStorage()
+        XCTAssertFalse(fresh.hasPendingPinChangeForTesting, "No save is left open, \(note)", file: file, line: line)
+        let missing = fresh.walletKeysMissing(walletId: w.id, holdsSeed: true)
+        XCTAssertEqual(relaunched.walletsNeedingRestore.contains(w.id), missing,
+                       "\"Needs restore\" follows the stored keys, \(note)", file: file, line: line)
+        if missing { return .needsRestore }
+
+        XCTAssertTrue(try fresh.getSeed(pin: pin, walletId: w.id) == w.words.joined(separator: " "), "The PIN shows the seed, \(note)", file: file, line: line)
+        fresh.resetFailedAttempts()
+        XCTAssertTrue(try fresh.getDisplaySeed(pin: pin, walletId: w.id) == w.written?.joined(separator: " "), "Written words, \(note)", file: file, line: line)
+        fresh.resetFailedAttempts()
+        XCTAssertTrue(try fresh.getSeed(pin: otherPin, walletId: w.id) == nil, "Another PIN opens the wallet, \(note)", file: file, line: line)
+        fresh.resetFailedAttempts()
+        return .restored
+    }
+
+    /// Restore of `w` as the Restore screen runs it. The process dies after
+    /// `k` Keychain writes (nil: no kill). Returns the writes that went
+    /// through.
+    @discardableResult
+    private func restore(_ w: Made, killAfter k: Int?) async throws -> Int {
+        let manager = WalletManager()
+        XCTAssertTrue(manager.walletsNeedingRestore.contains(w.id), "The wallet is marked \"Needs restore\"")
+        let row = try XCTUnwrap(manager.wallets.first { $0.id == w.id })
+        let match = try await manager.matchWalletNeedingRestore(mnemonic: w.words)
+        KeychainStorage.writesForTesting = 0
+        KeychainStorage.writesUntilKillForTesting = k
+        do {
+            try manager.restoreWalletNeedingRestore(match, mnemonic: w.words, pin: pin, name: row.name, emoji: row.emoji, displayMnemonic: w.written)
+        } catch {
+            if k == nil, KeychainStorage.failWriteForTesting == nil { throw error }
+        }
+        return KeychainStorage.writesForTesting
+    }
+
+    /// The wallet's items as `before` holds them, in a new process.
+    private func putBack(_ before: KeychainStorage.WalletItemsSnapshot) {
+        KeychainStorage.failWriteForTesting = nil
+        KeychainStorage.relaunchForTesting()
+        keychain.settlePinChange()
+        XCTAssertTrue(keychain.restoreWalletItems(before))
+    }
+
+    // MARK: - Restore of a wallet marked "Needs restore"
+
+    /// A wallet that lost some of its items (never all of them: a wallet
+    /// with no item is a new write). The restore is killed after every write.
+    func testAKillAtEveryWriteOfARestoreOverLeftoverItemsLeavesNoWalletThatNoPinOpens() async throws {
+        let cases: [(lost: [String], passphrase: Bool)] = [
+            (["pinhash"], false), (["salt"], false), (["pinhash", "salt"], false),
+            (["seed"], false), (["seed", "salt"], false), (["pinhash"], true), (["salt"], true),
+        ]
+        for (lost, passphrase) in cases {
+            let w = try addWallet(passphrase: passphrase)
+            lost.forEach { keychain.deleteKeychainAccount(account(w.id, $0)) }
+            let before = try keychain.snapshotWalletItems(walletId: w.id)
+            let kind = "\(passphrase ? "passphrase wallet" : "plain wallet") without \(lost.joined(separator: " and "))"
+
+            // A restore that is not cut off, to count its Keychain writes.
+            let writes = try await restore(w, killAfter: nil)
+            XCTAssertGreaterThan(writes, 3, kind)
+            XCTAssertEqual(try endAfterRelaunch(w, "\(kind), no kill"), .restored)
+
+            var ended: [End: Int] = [:]
+            for k in 0...writes {
+                putBack(before)
+                try await restore(w, killAfter: k)
+                ended[try endAfterRelaunch(w, "\(kind), killed after write \(k) of \(writes)"), default: 0] += 1
+            }
+            XCTAssertNotNil(ended[.needsRestore], "An early kill leaves the wallet marked \"Needs restore\", \(kind)")
+            XCTAssertNotNil(ended[.restored], "A late kill ends with the wallet restored, \(kind)")
+        }
+    }
+
+    /// A write fails in the middle of the restore, and the process dies
+    /// while the items are put back.
+    func testAKillWhileAFailedRestoreIsPutBackLeavesNoWalletThatNoPinOpens() async throws {
+        let w = try addWallet()
+        keychain.deleteKeychainAccount(account(w.id, "pinhash"))
+        let before = try keychain.snapshotWalletItems(walletId: w.id)
+        let sizesBefore = keychain.walletItemSizesForTesting(walletId: w.id)
+        let failing = account(w.id, "seed")
+        func failOneWrite() {
+            var failures = 0
+            KeychainStorage.failWriteForTesting = { name in
+                guard name == failing, failures == 0 else { return false }
+                failures += 1
+                return true
+            }
+        }
+
+        // No kill: the wallet holds what it held, and still needs a restore.
+        failOneWrite()
+        let writes = try await restore(w, killAfter: nil)
+        XCTAssertEqual(try endAfterRelaunch(w, "a failed write, no kill"), .needsRestore)
+        XCTAssertEqual(keychain.walletItemSizesForTesting(walletId: w.id), sizesBefore)
+
+        for k in 0...writes {
+            putBack(before)
+            failOneWrite()
+            try await restore(w, killAfter: k)
+            _ = try endAfterRelaunch(w, "a failed write, killed after write \(k) of \(writes)")
+        }
+    }
+
+    // MARK: - A save over a complete wallet
+
+    /// `saveSeed` and `saveViewOnly` over a wallet that holds every item,
+    /// under another PIN, killed after every write: one PIN opens the wallet.
+    func testAKillAtEveryWriteOfASaveOverACompleteWalletLeavesOnePinThatOpensIt() throws {
+        let w = try addWallet()
+        let words = w.words.joined(separator: " ")
+        let viewOnlyId = UUID()
+        try keychain.saveViewOnly(address: realAddress, viewKey: viewKey, pin: pin, walletId: viewOnlyId)
+        defer {
+            keychain.deleteViewOnly(walletId: viewOnlyId)
+            ["pinhash", "salt"].forEach { keychain.deleteKeychainAccount(account(viewOnlyId, $0)) }
+        }
+
+        let saves: [(name: String, id: UUID, save: () throws -> Void, opens: (KeychainStorage, String) throws -> Bool)] = [
+            ("seed", w.id,
+             { try WalletManager().saveWallet(mnemonic: w.words, pin: self.otherPin) },
+             { try $0.getSeed(pin: $1, walletId: w.id) == words }),
+            ("view-only", viewOnlyId,
+             { try self.keychain.saveViewOnly(address: self.realAddress, viewKey: self.viewKey, pin: self.otherPin, walletId: viewOnlyId) },
+             { keychain, pin in
+                 let keys = try keychain.getViewOnly(pin: pin, walletId: viewOnlyId)
+                 return keys?.address == self.realAddress && keys?.viewKey == self.viewKey
+             }),
+        ]
+        for (name, id, save, opens) in saves {
+            let before = try keychain.snapshotWalletItems(walletId: id)
+            let sizesBefore = keychain.walletItemSizesForTesting(walletId: id)
+            func pinsThatOpen() throws -> [String] {
+                KeychainStorage.relaunchForTesting()
+                let fresh = KeychainStorage()
+                let pins = try [pin, otherPin].filter { candidate in
+                    defer { fresh.resetFailedAttempts() }
+                    return try opens(fresh, candidate)
+                }
+                XCTAssertFalse(fresh.hasPendingPinChangeForTesting, name)
+                return pins
+            }
+
+            KeychainStorage.writesForTesting = 0
+            try save()
+            let writes = KeychainStorage.writesForTesting
+            XCTAssertEqual(try pinsThatOpen(), [otherPin], "\(name), no kill")
+            XCTAssertEqual(keychain.walletItemSizesForTesting(walletId: id), sizesBefore, "\(name): the stored format")
+
+            var ended = Set<String>()
+            for k in 0...writes {
+                putBack(before)
+                KeychainStorage.writesUntilKillForTesting = k
+                try? save()
+                let pins = try pinsThatOpen()
+                XCTAssertEqual(pins.count, 1, "\(name): one PIN opens the wallet, killed after write \(k) of \(writes)")
+                ended.formUnion(pins)
+            }
+            XCTAssertEqual(ended, [pin, otherPin], "\(name): an early kill keeps the old PIN, a late kill ends on the new PIN")
+        }
+    }
+
+    // MARK: - Seed shown, receive address, send destination, format
+
+    /// A restore that a kill cut off right after it was decided: after the
+    /// next launch the PIN shows the same words, the words give the same
+    /// receive address, and that address is a valid send destination. The
+    /// PIN length and the Face ID item stay as they were, and the wallet
+    /// holds the items of a plain save.
+    func testACutOffRestoreKeepsSeedAddressesPinLengthAndFormat() async throws {
+        let probe = MoneroWallet()
+        for passphrase in [false, true] {
+            let w = try addWallet(passphrase: passphrase)
+            let address = try await probe.probePrimaryAddress(seed: w.words, networkType: .mainnet)
+            let savedSizes = keychain.walletItemSizesForTesting(walletId: w.id)
+            XCTAssertEqual(Set(savedSizes.keys), passphrase ? ["seed", "displayseed", "pinhash", "salt"] : ["seed", "pinhash", "salt"])
+            keychain.savePinLength(pin.count)
+            UserDefaults.standard.set(4, forKey: "preferredPINLength")
+            // The sim may refuse the item (no passcode set).
+            let hadFaceID = (try? keychain.savePinForBiometrics(pin)) != nil
+            let listBefore = store.loadWallets()
+
+            keychain.deleteKeychainAccount(account(w.id, "salt"))
+            let reached = try await restore(w, killAfter: 1)
+            XCTAssertEqual(reached, 1, "Only the decision reached the Keychain")
+            XCTAssertTrue(keychain.hasPendingPinChangeForTesting)
+
+            // Seed shown.
+            XCTAssertEqual(try endAfterRelaunch(w, "cut off after the restore was decided"), .restored)
+            let fresh = KeychainStorage()
+            // Receive address.
+            let wordsAfter = try XCTUnwrap(try fresh.getSeed(pin: pin, walletId: w.id)).split(separator: " ").map(String.init)
+            let addressAfter = try await probe.probePrimaryAddress(seed: wordsAfter, networkType: .mainnet)
+            XCTAssertEqual(addressAfter, address, "Receive address")
+            // Send destination.
+            XCTAssertNoThrow(try MoneroWallet.checkRecipient(addressAfter), "Send destination")
+            XCTAssertTrue(WalletManager().isValidAddress(addressAfter))
+            // A save of one wallet's keys is no PIN change.
+            XCTAssertEqual(fresh.getPinLength(), pin.count, "The PIN length item")
+            XCTAssertEqual(UserDefaults.standard.integer(forKey: "preferredPINLength"), 4, "The lock screen's PIN length")
+            XCTAssertEqual(fresh.hasBiometricPin(), hadFaceID, "The Face ID item")
+            XCTAssertEqual(store.loadWallets(), listBefore, "The wallet list is as before")
+            // The stored format.
+            XCTAssertEqual(fresh.walletItemSizesForTesting(walletId: w.id), savedSizes)
+            fresh.resetFailedAttempts()
+        }
+    }
+
+    /// A restore without a passphrase over a wallet that held written words
+    /// removes them, also when the next launch finishes it.
+    func testACutOffRestoreWithoutPassphraseRemovesTheOldWrittenWords() async throws {
+        let w = try addWallet(passphrase: true)
+        let plain = Made(id: w.id, words: w.words, written: nil)
+        keychain.deleteKeychainAccount(account(w.id, "salt"))
+        let reached = try await restore(plain, killAfter: 1)
+        XCTAssertEqual(reached, 1)
+        XCTAssertEqual(try endAfterRelaunch(plain, "cut off after the restore was decided"), .restored)
+        XCTAssertEqual(Set(keychain.walletItemSizesForTesting(walletId: w.id).keys), ["seed", "pinhash", "salt"])
     }
 }

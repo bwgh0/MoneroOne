@@ -1569,6 +1569,10 @@ class WalletManager: ObservableObject {
 
     init() {
         checkForExistingWallet()
+        // A save of a wallet's keys that a process kill cut off finishes
+        // before the wallets that need a restore are listed. (Before the
+        // first unlock it waits for `whenAvailable` below.)
+        keychain.settlePinChange()
         refreshWalletsNeedingRestore()
         // The sweep and the re-key pass wait while the phone was not
         // unlocked since its restart: the wallet list then reads as empty

@@ -699,8 +699,16 @@ class KeychainStorage {
     /// The new items go over the old ones in place, never after a delete. A
     /// failed write puts every item back as it was and throws, and the new
     /// copy must decrypt to the same words before anything is removed.
+    ///
+    /// A wallet that already holds an item (a restore of a wallet marked
+    /// "Needs restore") goes through `commitWalletItems`, so a process kill
+    /// between two writes never leaves a mix of old and new items.
     func saveSeed(_ seed: String, pin: String, walletId: UUID, displaySeed: String? = nil) throws {
         settlePinChange()
+        if try walletHoldsItems(walletId: walletId) {
+            try commitWalletItems([seedItems(seed, displaySeed: displaySeed, pin: pin, walletId: walletId)], pinLength: nil, biometricPin: nil)
+            return
+        }
         let (new, key) = try sealSeedItems(seed, displaySeed: displaySeed, pin: pin, walletId: walletId)
         let prefix = new.prefix
 
@@ -804,9 +812,14 @@ class KeychainStorage {
     /// Save an address + private view key pair for a view-only wallet.
     /// Shares the PIN hash / salt slots with the seed path so the unlock
     /// flow is identical regardless of wallet source.
-    /// Writes in place and checks the copy, as `saveSeed` does.
+    /// Writes in place and checks the copy, as `saveSeed` does, and goes
+    /// through `commitWalletItems` over a wallet that already holds an item.
     func saveViewOnly(address: String, viewKey: String, pin: String, walletId: UUID) throws {
         settlePinChange()
+        if try walletHoldsItems(walletId: walletId) {
+            try commitWalletItems([viewOnlyItems(address: address, viewKey: viewKey, pin: pin, walletId: walletId)], pinLength: nil, biometricPin: nil)
+            return
+        }
         let (new, key, payloadString) = try sealViewOnlyItems(address: address, viewKey: viewKey, pin: pin, walletId: walletId)
         let prefix = new.prefix
 
@@ -1194,8 +1207,16 @@ class KeychainStorage {
         return WalletItemsSnapshot(prefix: prefix, items: items)
     }
 
+    /// True when the wallet holds at least one stored item. Throws when an
+    /// item cannot be read.
+    private func walletHoldsItems(walletId: UUID) throws -> Bool {
+        try !snapshotWalletItems(prefix: "one.monero.MoneroOne.wallet.\(walletId.uuidString)").items.isEmpty
+    }
+
     /// Puts a wallet's items back as `snapshot` holds them, and removes the
     /// items it did not hold. False when a write or a delete failed.
+    /// An item that still holds its data gets no write: the item whose
+    /// write failed did not change, and must not count as "not put back".
     @discardableResult
     func restoreWalletItems(_ snapshot: WalletItemsSnapshot) -> Bool {
         var restored = true
@@ -1203,6 +1224,7 @@ class KeychainStorage {
             let account = "\(snapshot.prefix).\(suffix)"
             do {
                 if let data = snapshot.items[suffix] {
+                    if getKeychainData(account: account) == data { continue }
                     try upsertKeychainItem(account: account, data: data)
                 } else {
                     try deleteKeychainItemChecked(account: account)
@@ -1270,13 +1292,16 @@ class KeychainStorage {
     /// complete new item set and the new PIN length, in one Keychain item.
     /// It holds what the wallet items hold (sealed keys, PIN check values,
     /// salts), never a PIN and never plain words.
+    ///
+    /// A save of one wallet's keys over items the wallet already holds uses
+    /// the same item with no PIN length: the PIN stays as it is.
     private struct PendingPinChange: Codable {
         struct Wallet: Codable {
             let prefix: String
             let items: [String: Data]
             let removing: [String]
         }
-        let pinLength: Int
+        let pinLength: Int?
         let wallets: [Wallet]
     }
 
@@ -1301,6 +1326,13 @@ class KeychainStorage {
     /// (When neither the new items nor the old ones can be written, it
     /// throws and the change finishes at the next launch.)
     func commitPinChange(_ changes: [WalletItems], newPin: String) throws {
+        try commitWalletItems(changes, pinLength: newPin.count, biometricPin: newPin)
+    }
+
+    /// The steps of `commitPinChange`. `pinLength` nil: a save of a wallet's
+    /// keys under the PIN the app already has, so the PIN length and the
+    /// Face ID item stay as they are.
+    private func commitWalletItems(_ changes: [WalletItems], pinLength: Int?, biometricPin: String?) throws {
         Self.pinChangeLock.lock()
         defer { Self.pinChangeLock.unlock() }
         // A change that was cut off comes first. While it cannot be
@@ -1308,7 +1340,7 @@ class KeychainStorage {
         guard settlePinChange() else { throw KeychainError.saveFailed }
         let snapshots = try changes.map { try snapshotWalletItems(prefix: $0.prefix) }
         let pending = try JSONEncoder().encode(PendingPinChange(
-            pinLength: newPin.count,
+            pinLength: pinLength,
             wallets: changes.map { .init(prefix: $0.prefix, items: $0.items, removing: $0.removing) }
         ))
 
@@ -1340,7 +1372,7 @@ class KeychainStorage {
             throw error
         }
 
-        Self.pinChangeSettled = finishPinChange(length: newPin.count, biometricPin: newPin)
+        Self.pinChangeSettled = finishPinChange(length: pinLength, biometricPin: biometricPin)
         resetFailedAttempts()
     }
 
@@ -1348,6 +1380,8 @@ class KeychainStorage {
     /// wallet's new items again from the stored change, then the PIN length,
     /// and removes the stored change. Face ID unlock turns off, because the
     /// new PIN is not known here (the user turns it on again in Security).
+    /// A stored save of one wallet's keys finishes the same way, and leaves
+    /// the PIN length and Face ID unlock as they are.
     /// Runs at launch and before a wallet's items are read or saved.
     /// True when no change is open.
     @discardableResult
@@ -1385,7 +1419,7 @@ class KeychainStorage {
                 // The stored change stays: the next read or launch tries again.
                 return false
             }
-            NSLog("[Keychain] finished a PIN change that was cut off")
+            NSLog("[Keychain] finished a change of wallet items that was cut off")
             Self.pinChangeSettled = finishPinChange(length: pending.pinLength, biometricPin: nil)
         default:
             break
@@ -1416,22 +1450,25 @@ class KeychainStorage {
     /// and for the lock screen) and the Face ID item change while the stored
     /// change still stands, so a kill here runs them again at the next
     /// launch. Then the stored change goes. False when it could not go yet.
-    private func finishPinChange(length: Int, biometricPin: String?) -> Bool {
-        try? upsertKeychainItem(account: pinLengthKey, data: Data("\(length)".utf8))
+    /// `length` nil: the PIN did not change, so only the stored change goes.
+    private func finishPinChange(length: Int?, biometricPin: String?) -> Bool {
+        if let length {
+            try? upsertKeychainItem(account: pinLengthKey, data: Data("\(length)".utf8))
 #if DEBUG
-        guard Self.writeAllowedForTesting() else { return false }
+            guard Self.writeAllowedForTesting() else { return false }
 #endif
-        // The lock screen reads this value first (`UnlockView`).
-        // `synchronize` hands it to the system before the stored change goes.
-        UserDefaults.standard.set(length, forKey: "preferredPINLength")
-        UserDefaults.standard.synchronize()
+            // The lock screen reads this value first (`UnlockView`).
+            // `synchronize` hands it to the system before the stored change goes.
+            UserDefaults.standard.set(length, forKey: "preferredPINLength")
+            UserDefaults.standard.synchronize()
 
-        // The Face ID item must never stay with the old PIN: that PIN would
-        // count as a wrong one at each Face ID unlock. When the new PIN
-        // cannot be saved or is not known, Face ID unlock turns off.
-        if hasBiometricPin() {
-            let saved = biometricPin.map { (try? savePinForBiometrics($0)) != nil } ?? false
-            if !saved { deleteBiometricPin() }
+            // The Face ID item must never stay with the old PIN: that PIN would
+            // count as a wrong one at each Face ID unlock. When the new PIN
+            // cannot be saved or is not known, Face ID unlock turns off.
+            if hasBiometricPin() {
+                let saved = biometricPin.map { (try? savePinForBiometrics($0)) != nil } ?? false
+                if !saved { deleteBiometricPin() }
+            }
         }
         return (try? deleteKeychainItemChecked(account: Self.pendingPinChangeAccount)) != nil
     }

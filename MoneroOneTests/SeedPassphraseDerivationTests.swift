@@ -1,5 +1,6 @@
 import HsToolKit
 import MoneroKit
+import SwiftUI
 import XCTest
 @testable import MoneroOne
 
@@ -17,6 +18,48 @@ final class SeedPassphraseDerivationTests: XCTestCase {
 
     private func words(_ phrase: String) -> [String] {
         phrase.split(separator: " ").map(String.init)
+    }
+
+    // MARK: - Characters that nobody can see (DA7 twin)
+
+    /// What the passphrase field passes on: no control character (Unicode
+    /// category Cc), no U+2028, no U+2029. Every other character stays.
+    func testAPassphraseLosesOnlyTheCharactersNobodyCanSee() {
+        let clean = SeedPassphraseDerivation.withoutControlCharacters
+        XCTAssertEqual(clean("a\n"), "a")
+        XCTAssertEqual(clean("a\r\n"), "a")
+        XCTAssertEqual(clean("\ta\u{2028}b\u{2029}c"), "abc")
+        // Each of the 65 Cc characters: U+0000 to U+001F, U+007F to U+009F.
+        let controls = (Array(0x00...0x1F) + Array(0x7F...0x9F)).compactMap(Unicode.Scalar.init)
+        XCTAssertEqual(controls.count, 65)
+        for control in controls {
+            XCTAssertEqual(clean("a\(control)b"), "ab", "U+\(String(control.value, radix: 16))")
+        }
+
+        for kept in ["correct horse", " a ", "a  b", "a\u{A0}b\u{3000}c", "caf\u{E9} \u{5BC6}\u{78BC}", "e\u{301}",
+                     "\u{1F469}\u{200D}\u{1F4BB}", "a\u{200B}b", "\u{FEFF}a", "~!@#$%^&*()_+{}|:\"<>?`-=[]\\;',./", ""] {
+            XCTAssertEqual(Array(clean(kept).unicodeScalars), Array(kept.unicodeScalars), "\(Array(kept.unicodeScalars))")
+        }
+    }
+
+    /// The last guard behind the field: no new wallet gets a passphrase
+    /// with a character that the user cannot see or type again.
+    func testCreateRefusesAPassphraseWithAHiddenCharacter() {
+        for hidden in ["a\n", "a\r\n", "\ta", "a\u{2028}b", "a\u{2029}", "a\u{0}", "a\u{7F}", "a\u{85}"] {
+            XCTAssertThrowsError(try SeedPassphraseDerivation.create(words: bip39, passphrase: hidden), "\(Array(hidden.unicodeScalars))") {
+                XCTAssertEqual($0 as? SeedPassphraseDerivation.Failure, .invalid)
+            }
+            XCTAssertThrowsError(try SeedPassphraseDerivation.create(words: words(polyseed), passphrase: hidden))
+        }
+        XCTAssertNoThrow(try SeedPassphraseDerivation.create(words: bip39, passphrase: " correct horse "))
+    }
+
+    /// Restore refuses nothing here: another wallet could have made such a
+    /// passphrase, and it must still open its wallet.
+    func testRestoreTakesAPassphraseWithAHiddenCharacter() throws {
+        let plain = try SeedPassphraseDerivation.restore(words: bip39, passphrase: "ab")
+        let withTab = try SeedPassphraseDerivation.restore(words: bip39, passphrase: "a\tb")
+        XCTAssertNotEqual(withTab.words, plain.words, "The tab is part of the passphrase")
     }
 
     // MARK: - 25 words
@@ -288,5 +331,126 @@ final class SeedPassphraseRestoreHeightTests: XCTestCase {
             XCTAssertEqual(error as? WalletError, .invalidMnemonic)
         }
         XCTAssertFalse(walletManager.hasWallet)
+    }
+}
+
+// MARK: - Characters that nobody can see (DA7 twin)
+
+/// The real passphrase field of Create and Restore, in a window. A paste
+/// goes through UIKit's own paste path (`paste(itemProviders:)`), with no
+/// use of the system pasteboard.
+@MainActor
+final class PassphraseFieldPasteTests: XCTestCase {
+    private var window: UIWindow?
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+    }
+
+    private final class Box: ObservableObject {
+        @Published var text = ""
+        @Published var isShown = false
+    }
+
+    private struct Host: View {
+        @ObservedObject var box: Box
+        var body: some View {
+            PassphraseField(placeholder: "Passphrase", text: $box.text, isShown: $box.isShown,
+                            showsEye: true, identifier: "test.passphrase.field")
+        }
+    }
+
+    private func textField(in view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        return view.subviews.lazy.compactMap { self.textField(in: $0) }.first
+    }
+
+    private func spin(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// The field on screen with the keyboard focus.
+    private func fieldOnScreen(_ box: Box) throws -> UITextField {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let controller = UIHostingController(rootView: Host(box: box))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        self.window = window
+        spin(0.5)
+        let field = try XCTUnwrap(textField(in: controller.view))
+        XCTAssertTrue(field.becomeFirstResponder())
+        spin(0.3)
+        return field
+    }
+
+    /// Pastes `pasted` and returns the passphrase the screen gets.
+    private func passphrase(afterPasting pasted: String, into field: UITextField, _ box: Box) -> String {
+        box.text = ""
+        spin(0.3)
+        field.paste(itemProviders: [NSItemProvider(object: pasted as NSString)])
+        let end = Date().addingTimeInterval(3)
+        while box.text.isEmpty, Date() < end { spin(0.05) }
+        spin(0.3)
+        return box.text
+    }
+
+    /// A copy from a notes app or a password manager can end with a line
+    /// break. UIKit turned it into a space, which nobody sees in the field:
+    /// Create then made a wallet that the written passphrase cannot open.
+    func testAPastedLineBreakNeverReachesAHiddenPassphrase() throws {
+        let box = Box()
+        let field = try fieldOnScreen(box)
+        XCTAssertTrue(field.isSecureTextEntry)
+
+        XCTAssertEqual(passphrase(afterPasting: "a\n", into: field, box), "a")
+        XCTAssertEqual(passphrase(afterPasting: "a\r\n", into: field, box), "a")
+        XCTAssertEqual(passphrase(afterPasting: "a\tb\u{2028}c\u{2029}d\u{85}e\u{0}f\r", into: field, box), "abcdef")
+        XCTAssertEqual(field.text, "abcdef", "The field holds what the screen got")
+        XCTAssertEqual(passphrase(afterPasting: "correct horse ", into: field, box), "correct horse ",
+                       "Spaces are part of a passphrase: no trim")
+    }
+
+    func testAPastedLineBreakNeverReachesAShownPassphrase() throws {
+        let box = Box()
+        let field = try fieldOnScreen(box)
+        box.isShown = true
+        spin(0.5)
+        XCTAssertFalse(field.isSecureTextEntry)
+
+        XCTAssertEqual(passphrase(afterPasting: "a\n", into: field, box), "a")
+        XCTAssertEqual(passphrase(afterPasting: "a\tb\u{2028}c\u{2029}d\u{85}e\u{0}f\r\n", into: field, box), "abcdef")
+        XCTAssertEqual(field.text, "abcdef", "The field holds what the screen got")
+        XCTAssertEqual(passphrase(afterPasting: " correct horse", into: field, box), " correct horse")
+    }
+
+    /// Text that reaches the field by another way than a paste (a hardware
+    /// keyboard, a keyboard app) goes through the field's own edit.
+    func testInsertedControlCharactersNeverReachThePassphrase() throws {
+        let box = Box()
+        let field = try fieldOnScreen(box)
+        let delegate = try XCTUnwrap(field.delegate)
+        func insert(_ string: String) {
+            let end = NSRange(location: (field.text ?? "").utf16.count, length: 0)
+            if delegate.textField?(field, shouldChangeCharactersIn: end, replacementString: string) ?? true {
+                field.insertText(string)
+            }
+            spin(0.2)
+        }
+
+        insert("a\t")
+        insert("b\u{2029}")
+        insert(" c")
+        XCTAssertEqual(box.text, "ab c", "Hidden field")
+
+        box.isShown = true
+        spin(0.5)
+        insert("\u{1B}d")
+        insert("\u{2028}")
+        insert(" e")
+        XCTAssertEqual(box.text, "ab cd e", "Shown field")
+        XCTAssertEqual(field.text, "ab cd e")
     }
 }

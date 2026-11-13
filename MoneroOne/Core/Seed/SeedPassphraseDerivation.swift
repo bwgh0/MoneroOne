@@ -56,6 +56,20 @@ enum SeedPassphraseDerivation {
             || passphrase.decomposedStringWithCompatibilityMapping.utf8.count > byteLimit
     }
 
+    /// The passphrase without the characters that nobody can see or type
+    /// again: the control characters (Unicode category Cc: U+0000 to U+001F
+    /// and U+007F to U+009F, so line breaks and tabs) and the line and
+    /// paragraph separators U+2028 and U+2029. A paste can carry them.
+    /// Spaces and every other character stay; nothing is trimmed. The
+    /// passphrase field passes each entry through this.
+    static func withoutControlCharacters(_ passphrase: String) -> String {
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: passphrase.unicodeScalars.filter {
+            $0.properties.generalCategory != .control && $0 != "\u{2028}" && $0 != "\u{2029}"
+        })
+        return String(kept)
+    }
+
     /// The wallet that `words` with `passphrase` open. `words` is a phrase
     /// the validator accepts (`.valid`, or `.passphrase` for an encrypted
     /// Polyseed). Slow (the 25-word offset runs cn_slow_hash): call it off
@@ -94,6 +108,9 @@ enum SeedPassphraseDerivation {
     /// the wallet is their passphrase seed.
     static func create(words: [String], passphrase: String) throws -> Created {
         try check(passphrase)
+        // The last guard behind the field. Only here: a restore must take
+        // each passphrase that another wallet could have made.
+        guard passphrase == withoutControlCharacters(passphrase) else { throw Failure.invalid }
         switch words.count {
         case SeedFormat.polyseed.wordCount:
             guard case .valid(let plain) = SeedPhraseValidator.validate(words, format: .polyseed) else {

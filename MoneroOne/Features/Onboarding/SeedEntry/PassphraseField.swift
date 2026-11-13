@@ -149,6 +149,7 @@ private struct PassphraseTextField: UIViewRepresentable {
         field.returnKeyType = .done
         field.clearButtonMode = .never
         field.accessibilityIdentifier = identifier
+        field.pasteDelegate = context.coordinator
         field.addTarget(context.coordinator, action: #selector(Coordinator.editingChanged(_:)), for: .editingChanged)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -168,7 +169,7 @@ private struct PassphraseTextField: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UITextFieldDelegate {
+    final class Coordinator: NSObject, UITextFieldDelegate, UITextPasteDelegate {
         var text: Binding<String>
         var onFocusChange: (Bool) -> Void
 
@@ -178,14 +179,26 @@ private struct PassphraseTextField: UIViewRepresentable {
         }
 
         @objc func editingChanged(_ field: UITextField) {
-            text.wrappedValue = field.text ?? ""
+            text.wrappedValue = SeedPassphraseDerivation.withoutControlCharacters(field.text ?? "")
+        }
+
+        /// A pasted line break or tab is not part of the passphrase: nobody
+        /// sees it in the field or can type it again. The pasted text is
+        /// cleaned here, because UIKit turns a line break into a space
+        /// before the field's delegate gets the text.
+        func textPasteConfigurationSupporting(_ textPasteConfigurationSupporting: UITextPasteConfigurationSupporting,
+                                              combineItemAttributedStrings itemStrings: [NSAttributedString],
+                                              for textRange: UITextRange) -> NSAttributedString {
+            NSAttributedString(string: SeedPassphraseDerivation.withoutControlCharacters(itemStrings.map(\.string).joined()))
         }
 
         /// A secure field clears itself on the first key after it is shown
         /// again; edit it by hand so the passphrase stays. A shown field
-        /// edits normally (marked IME text needs that).
-        func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
-            guard field.isSecureTextEntry else { return true }
+        /// edits normally (marked IME text needs that), unless the new text
+        /// holds a character that is dropped.
+        func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString raw: String) -> Bool {
+            let string = SeedPassphraseDerivation.withoutControlCharacters(raw)
+            guard field.isSecureTextEntry || string != raw else { return true }
             let current = field.text ?? ""
             guard let swiftRange = Range(range, in: current) else { return false }
             let updated = current.replacingCharacters(in: swiftRange, with: string)

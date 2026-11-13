@@ -372,6 +372,22 @@ final class BuiltInTorTests: XCTestCase {
         XCTAssertTrue(none.ran)
     }
 
+    /// The background price check ends its task once. The task can expire
+    /// first, and the check then ends later: before, the task was completed
+    /// a second time.
+    func testThePriceCheckTaskIsCompletedOnce() {
+        var completions: [Bool] = []
+        let complete = MoneroOneApp.firstCallOnly { completions.append($0) }
+        complete(false)
+        complete(true)
+        XCTAssertEqual(completions, [false], "The expiration ended the task; the late check adds nothing")
+
+        var other: [Bool] = []
+        let completeOther = MoneroOneApp.firstCallOnly { other.append($0) }
+        completeOther(true)
+        XCTAssertEqual(other, [true], "Each task has its own count")
+    }
+
     // MARK: Command line and port choice
 
     func testArgumentsPickAFreePortOn127001() {

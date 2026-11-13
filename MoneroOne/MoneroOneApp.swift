@@ -320,6 +320,10 @@ struct MoneroOneApp: App {
         }
         DiagnosticLog.shared.log("Price check: background run started")
 
+        // The check and the expiration can both end the task. It is
+        // completed once.
+        let complete = firstCallOnly { task.setTaskCompleted(success: $0) }
+
         // Perform price check
         Task {
             let outcome = await priceCheck(
@@ -328,11 +332,23 @@ struct MoneroOneApp: App {
                 fetch: { await runPriceCheck() }
             )
             DiagnosticLog.shared.log(outcome.logLine)
-            task.setTaskCompleted(success: outcome.ran)
+            complete(outcome.ran)
         }
 
         task.expirationHandler = {
-            task.setTaskCompleted(success: false)
+            complete(false)
+        }
+    }
+
+    /// Passes only the first call on, from any thread.
+    static func firstCallOnly(_ body: @escaping (Bool) -> Void) -> (Bool) -> Void {
+        let called = OSAllocatedUnfairLock(initialState: false)
+        return { value in
+            let isFirst = called.withLock { done in
+                defer { done = true }
+                return !done
+            }
+            if isFirst { body(value) }
         }
     }
 

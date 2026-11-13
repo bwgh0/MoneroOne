@@ -1910,15 +1910,30 @@ final class TrezorWalletMatchTests: XCTestCase {
         typealias Manager = WalletManager
         for text in ["internal error: Could not connect to the device Trezor", "internal error: Could not initialize the device Trezor",
                      "internal error: Cannot get a device address", "internal error: Could not set device name Trezor"] {
-            XCTAssertFalse(Manager.healAllowed(after: .openFailed(error: text), sessionMadeFolder: false), text)
-            XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: text), sessionMadeFolder: true), "nothing to lose: \(text)")
+            for reachedNode in [true, false] {
+                XCTAssertFalse(Manager.healAllowed(after: .openFailed(error: text), sessionMadeFolder: false, reachedNode: reachedNode), text)
+                XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: text), sessionMadeFolder: true, reachedNode: reachedNode), "nothing to lose: \(text)")
+            }
         }
-        // The file opened with this wallet's Trezor and the sync failed: the
-        // case the heal is for.
-        XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: false))
-        // The file itself did not open.
-        XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: "invalid password"), sessionMadeFolder: false))
-        XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: "failed to get hashes"), sessionMadeFolder: false))
+        // The file opened with this wallet's Trezor, the node answered and
+        // the sync failed: the case the heal is for.
+        XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: false, reachedNode: true))
+        // The file itself did not open, so no wallet ever asked the node.
+        for reachedNode in [true, false] {
+            XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: "invalid password"), sessionMadeFolder: false, reachedNode: reachedNode))
+            XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: "failed to get hashes"), sessionMadeFolder: false, reachedNode: reachedNode))
+        }
+    }
+
+    /// The node never answered (no route while tor starts, a network that
+    /// blocks Tor, a dead node): the sync failed, and that says nothing
+    /// about the file. A FULL folder from before stays, with the tx keys of
+    /// its past sends.
+    func testNoHealWhenTheNodeNeverAnswered() {
+        typealias Manager = WalletManager
+        XCTAssertFalse(Manager.healAllowed(after: .matches, sessionMadeFolder: false, reachedNode: false))
+        XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: false, reachedNode: true))
+        XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: true, reachedNode: false), "A folder this session made holds nothing to lose")
     }
 }
 

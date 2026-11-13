@@ -385,8 +385,16 @@ class WalletManager: ObservableObject {
     /// the device (no connection, no address from it): the file is not at
     /// fault then, and nothing says that the device holds this wallet's
     /// keys. A folder that this session made holds nothing to lose.
-    nonisolated static func healAllowed(after check: DeviceWalletCheck, sessionMadeFolder: Bool) -> Bool {
-        guard !sessionMadeFolder, case .openFailed(let error) = check else { return true }
+    ///
+    /// The heal is for a file that the node refuses. So after an open that
+    /// worked, it runs only when the node answered (`reachedNode`: the FULL
+    /// wallet got a chain height from it). A sync that failed with no
+    /// answer (no route while tor starts, a dead node, no network) says
+    /// nothing about the file. After an open that failed at the file there
+    /// is no wallet to ask the node, so `reachedNode` does not count.
+    nonisolated static func healAllowed(after check: DeviceWalletCheck, sessionMadeFolder: Bool, reachedNode: Bool) -> Bool {
+        guard !sessionMadeFolder else { return true }
+        guard case .openFailed(let error) = check else { return reachedNode }
         return error.range(of: "device", options: .caseInsensitive) == nil
     }
 
@@ -832,6 +840,9 @@ class WalletManager: ObservableObject {
                     return
                 }
                 let walletError = fullWallet.latestErrorString
+                // Read before the stop: a height from the node means the
+                // node answered this wallet.
+                let reachedNode = fullWallet.daemonHeight > 0
                 TrezorLog.log("[Session] FULL refresh FAILED: %@ | wallet2: %@",
                               error.localizedDescription, walletError)
                 await fullWallet.stopAsync()
@@ -846,8 +857,12 @@ class WalletManager: ObservableObject {
                     return
                 }
 
-                let mayHeal = Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder)
-                if !mayHeal { TrezorLog.log("[Session] no heal: the open failed at the device, the FULL file stays") }
+                let mayHeal = Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder, reachedNode: reachedNode)
+                if !mayHeal {
+                    var why = "the node never answered"
+                    if case .openFailed = deviceCheck { why = "the open failed at the device" }
+                    TrezorLog.log("[Session] no heal: %@, the FULL file stays", why)
+                }
                 if !healedFullCache, mayHeal {
                     healedFullCache = true
                     TrezorLog.log("[Session] wiping FULL cache %@ and re-restoring from device", deviceWalletId)

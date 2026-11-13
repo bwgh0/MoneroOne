@@ -793,6 +793,103 @@ final class NeedsRestoreTests: XCTestCase {
         XCTAssertTrue(ContactStore.shared.contacts.isEmpty)
         XCTAssertNil(KeychainContactVault().read(), "The Keychain item is gone too")
     }
+
+    // MARK: Widgets after a removal (IJ4) and failed sends (IJ3)
+
+    /// Puts a wallet's numbers in the App Group file, as an open wallet with
+    /// the widget setting on does.
+    private func putAWalletInTheWidgetFile() throws {
+        let row = WidgetTransaction(id: "t1", isIncoming: true, amount: 2, amountFormatted: "2.0000",
+                                    timestamp: Date(), isConfirmed: true)
+        WidgetDataManager.shared.update { data in
+            WalletManager.setWidgetWallet(&data, enabled: true, balance: 5, balanceFormatted: "5.0000",
+                                          syncStatus: .synced, transactions: [row], isTestnet: false)
+            data.fiatBalance = "$1,000"
+        }
+        guard WidgetDataManager.shared.load()?.balance == 5 else {
+            throw XCTSkip("This test host has no App Group container")
+        }
+    }
+
+    private func assertTheWidgetFileHoldsNoWallet(file: StaticString = #filePath, line: UInt = #line) throws {
+        let data = try XCTUnwrap(WidgetDataManager.shared.load(), file: file, line: line)
+        XCTAssertEqual(data.balance, 0, file: file, line: line)
+        XCTAssertEqual(data.balanceFormatted, "0.0000", file: file, line: line)
+        XCTAssertNil(data.fiatBalance, file: file, line: line)
+        XCTAssertTrue(data.recentTransactions.isEmpty, file: file, line: line)
+        XCTAssertFalse(data.isEnabled, file: file, line: line)
+    }
+
+    func testRemoveAllClearsTheWidgetFile() throws {
+        _ = try addSeedWallets(["A", "B"])
+        let manager = WalletManager()
+        try putAWalletInTheWidgetFile()
+
+        manager.deleteAllWallets()
+
+        try assertTheWidgetFileHoldsNoWallet()
+    }
+
+    func testRemovingTheActiveWalletClearsTheWidgetFile() throws {
+        let made = try addSeedWallets(["A", "B"])
+        // The other wallet needs restore, so no wallet opens next.
+        dropKeys(made[0].id)
+        let manager = WalletManager()
+        XCTAssertEqual(manager.activeWallet?.id, made[1].id)
+        try putAWalletInTheWidgetFile()
+
+        manager.deleteWallet(id: made[1].id)
+
+        try assertTheWidgetFileHoldsNoWallet()
+    }
+
+    func testRemovingAnotherWalletKeepsTheWidgetFile() throws {
+        let made = try addSeedWallets(["A", "B"])
+        let manager = WalletManager()
+        XCTAssertEqual(manager.activeWallet?.id, made[1].id)
+        try putAWalletInTheWidgetFile()
+        defer { WidgetDataManager.shared.update { WalletManager.clearWidgetWallet(&$0) } }
+
+        manager.deleteWallet(id: made[0].id)
+
+        XCTAssertEqual(WidgetDataManager.shared.load()?.balance, 5, "The widgets show the active wallet")
+        XCTAssertEqual(WidgetDataManager.shared.load()?.recentTransactions.map(\.id), ["t1"])
+    }
+
+    func testClearWidgetWalletKeepsThePrice() {
+        var data = WidgetData(balance: 7, balanceFormatted: "7.0000", fiatBalance: "$1,400",
+                              syncStatus: .synced, lastUpdated: .distantPast, recentTransactions: [],
+                              isTestnet: true, isEnabled: true, currentPrice: 200, priceCurrency: "usd")
+        WalletManager.clearWidgetWallet(&data)
+        XCTAssertEqual(data.balance, 0)
+        XCTAssertNil(data.fiatBalance)
+        XCTAssertFalse(data.isTestnet)
+        XCTAssertEqual(data.currentPrice, 200, "The Price widget keeps its price")
+    }
+
+    func testTheWidgetLeavesOutAFailedSend() {
+        func tx(_ id: String, _ type: MoneroTransaction.TransactionType, _ status: MoneroTransaction.TransactionStatus,
+                confirmations: Int) -> MoneroTransaction {
+            MoneroTransaction(id: id, type: type, amount: 1, fee: 0, address: "", timestamp: Date(timeIntervalSince1970: 1),
+                              confirmations: confirmations, status: status, memo: nil, blockHeight: 1)
+        }
+        let list = [
+            tx("failed", .outgoing, .failed, confirmations: 0),
+            tx("pending", .outgoing, .pending, confirmations: 0),
+            tx("in", .incoming, .confirmed, confirmations: 12),
+            tx("out", .outgoing, .confirmed, confirmations: 9),
+            tx("old1", .incoming, .confirmed, confirmations: 30),
+            tx("old2", .incoming, .confirmed, confirmations: 31),
+            tx("old3", .incoming, .confirmed, confirmations: 32),
+        ]
+
+        let rows = WalletManager.widgetTransactions(from: list, formatter: NumberFormatter())
+
+        XCTAssertEqual(rows.map(\.id), ["pending", "in", "out", "old1", "old2"],
+                       "The newest 5 that did not fail; the app shows a failed send as Failed, the widget has no such row")
+        XCTAssertEqual(rows.map(\.isIncoming), [false, true, false, true, true])
+        XCTAssertEqual(rows.map(\.isConfirmed), [false, true, false, true, true])
+    }
 }
 
 /// GitHub #7: turning on Face ID with a Trezor wallet said "Invalid PIN".

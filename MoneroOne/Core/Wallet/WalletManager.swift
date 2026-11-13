@@ -3498,7 +3498,7 @@ class WalletManager: ObservableObject {
         let isEnabled = enabled ?? UserDefaults.standard.bool(forKey: "widgetEnabled")
         let snapBalance = balance
         let snapSyncState = syncState
-        let snapTransactions = isEnabled ? Array(transactions.prefix(5)) : []
+        let snapTransactions = isEnabled ? transactions : []
         let snapIsTestnet = isTestnet
 
         DispatchQueue.global(qos: .utility).async {
@@ -3518,16 +3518,7 @@ class WalletManager: ObservableObject {
             case .idle, .error: widgetSyncStatus = .offline
             }
 
-            let recentTransactions = snapTransactions.map { tx in
-                WidgetTransaction(
-                    id: tx.id,
-                    isIncoming: tx.type == .incoming,
-                    amount: tx.amount,
-                    amountFormatted: formatter.string(from: tx.amount as NSDecimalNumber) ?? "0.0000",
-                    timestamp: tx.timestamp,
-                    isConfirmed: (tx.confirmations ?? 0) >= 10
-                )
-            }
+            let recentTransactions = Self.widgetTransactions(from: snapTransactions, formatter: formatter)
 
             WidgetDataManager.shared.update { widgetData in
                 Self.setWidgetWallet(
@@ -3569,6 +3560,41 @@ class WalletManager: ObservableObject {
         widgetData.lastUpdated = now
         widgetData.isTestnet = isTestnet
         widgetData.isEnabled = enabled
+    }
+
+    /// The rows of the Transactions widget: the newest 5 transactions that
+    /// did not fail. A widget row has no failed state, so a failed send read
+    /// "Sent" and "Pending" there. The app's history shows it as Failed.
+    nonisolated static func widgetTransactions(from transactions: [MoneroTransaction], formatter: NumberFormatter) -> [WidgetTransaction] {
+        transactions.lazy.filter { $0.status != .failed }.prefix(5).map { tx in
+            WidgetTransaction(
+                id: tx.id,
+                isIncoming: tx.type == .incoming,
+                amount: tx.amount,
+                amountFormatted: formatter.string(from: tx.amount as NSDecimalNumber) ?? "0.0000",
+                timestamp: tx.timestamp,
+                isConfirmed: (tx.confirmations ?? 0) >= 10
+            )
+        }
+    }
+
+    /// Takes the wallet out of the widget file: the placeholder values go
+    /// in, as with the widget setting off. The price fields stay.
+    nonisolated static func clearWidgetWallet(_ widgetData: inout WidgetData) {
+        let placeholder = WidgetDataManager.placeholder
+        setWidgetWallet(&widgetData, enabled: false, balance: placeholder.balance,
+                        balanceFormatted: placeholder.balanceFormatted, syncStatus: placeholder.syncStatus,
+                        transactions: [], isTestnet: placeholder.isTestnet)
+    }
+
+    /// The widgets show the active wallet. When it is removed, its balance
+    /// and transactions leave the App Group file at once, and a save that
+    /// still waits is dropped. A wallet that opens next writes its own.
+    private func removeWalletFromWidgets() {
+        widgetReloadTask?.cancel()
+        widgetReloadTask = nil
+        WidgetDataManager.shared.update { Self.clearWidgetWallet(&$0) }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// Save widget data if widget is enabled - called during sync cycles
@@ -4664,6 +4690,8 @@ class WalletManager: ObservableObject {
         // A full wipe starts the next wallet with Confirm Sends on, as a
         // new install does.
         keychain.setConfirmSends(true)
+        // No wallet is left for the widgets to show.
+        removeWalletFromWidgets()
     }
 
     /// `switchToNext`: with the session PIN, deleting the active wallet opens
@@ -4682,6 +4710,9 @@ class WalletManager: ObservableObject {
         walletStore.removeWallet(id: id)
         wallets = walletStore.loadWallets()
         walletsNeedingRestore.remove(id)
+        if isDeletingActive {
+            removeWalletFromWidgets()
+        }
 
         if isDeletingActive, switchToNext, currentPin != nil,
            let next = wallets.first(where: { !walletsNeedingRestore.contains($0.id) }) {

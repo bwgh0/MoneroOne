@@ -127,7 +127,18 @@ final class EnvelopeRuntime: ObservableObject {
             leases -= 1
             throw RuntimeError.walletBusy
         }
-        guard !mainSuspended else { return }
+        guard !mainSuspended else {
+            // A wallet switch came while a link check held the wallet from
+            // before: `destination` is still that wallet's. This screen
+            // gets no lease, so no claim goes there. The check keeps its
+            // own lease; after it, the next lease reads the open wallet.
+            guard holdsOpenWalletsDestination(walletManager) else {
+                DiagnosticLog.shared.log("Envelope: no lease after a wallet switch, a link check still holds the wallet from before")
+                release()
+                throw RuntimeError.walletBusy
+            }
+            return
+        }
         self.walletManager = walletManager
         guard let address = Self.mainAddress(of: walletManager) else {
             leases -= 1
@@ -141,6 +152,20 @@ final class EnvelopeRuntime: ObservableObject {
         }
         mainSuspended = true
         watchLock(walletManager)
+    }
+
+    /// True while the destination a wallet stop read is still the open
+    /// wallet's. A wallet switch does not end a running link check, so
+    /// after one the runtime can hold the wallet from before for a while.
+    nonisolated static func destinationIsCurrent(heldFor walletId: UUID?, activeWalletId: UUID?) -> Bool {
+        walletId == activeWalletId
+    }
+
+    /// True while the runtime holds a destination and it is the open
+    /// wallet's. A claim or reclaim sends nothing while this is false.
+    func holdsOpenWalletsDestination(_ walletManager: WalletManager) -> Bool {
+        guard let destination else { return false }
+        return Self.destinationIsCurrent(heldFor: destination.walletId, activeWalletId: walletManager.activeWallet?.id)
     }
 
     /// The screen is done. When no lease is left, the envelope closes and

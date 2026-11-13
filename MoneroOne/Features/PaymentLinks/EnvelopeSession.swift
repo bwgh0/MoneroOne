@@ -144,6 +144,14 @@ final class EnvelopeSession: ObservableObject {
     /// claimable a second time.
     func sweep() async {
         guard case .ready = phase, let destination = sweepTarget else { return }
+        // The wallet list was read with the runtime's destination as the
+        // open wallet. After a wallet switch that is the wallet from
+        // before: send nothing, and let go, so Retry reads the open wallet.
+        guard runtime.holdsOpenWalletsDestination(walletManager) else {
+            stop()
+            phase = .failed(Self.message(for: EnvelopeRuntime.RuntimeError.walletBusy))
+            return
+        }
         pollTask?.cancel()
         phase = .sweeping
         let before = record

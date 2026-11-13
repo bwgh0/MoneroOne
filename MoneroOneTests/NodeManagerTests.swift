@@ -2417,6 +2417,117 @@ final class SwitchHistoryTests: XCTestCase {
         return (manager, target)
     }
 
+    // MARK: Payment-link leases
+
+    private let fromAddress = "421Vsiy2LPfQ6ysDPS3vMyg5HTxDQvYjVKBmG4zVknn11Ah4TRuyqYrHLN1Y4x5ymM3UWzRBXamadcUwwM5ZRLpRR2Xf3US"
+    private let targetAddress = "44brnfse17hd22wHkBmwXh7wBsXwGKV3y4FXgGCPkipADWbjEv4eQMpY3G7gYg7s1H6aAWdbTXJjR1yvUuHbk3uqLyd5rSw"
+
+    /// An unlocked manager on the wallet "From" with its main address, and
+    /// a second wallet "Target". No wallet runs and no PIN is kept, so the
+    /// link runtime stops and starts nothing. The teardown locks, which
+    /// resets the runtime.
+    private func managerForLinkLeases() -> (manager: WalletManager, from: WalletInfo, target: WalletInfo) {
+        let from = wallet(.seed(.polyseed), name: "From")
+        let target = wallet(.seed(.polyseed), name: "Target")
+        let manager = WalletManager()
+        manager.wallets = [from, target]
+        manager.activeWallet = from
+        manager.isUnlocked = true
+        manager.primaryAddress = fromAddress
+        addTeardownBlock { @MainActor in
+            manager.isUnlocked = false
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        }
+        return (manager, from, target)
+    }
+
+    /// A link check holds the wallet "From" (a check runs on after the
+    /// wallet list opens). The user switches to "Target" and taps Claim.
+    /// That screen's lease must not come with "From" as the claim
+    /// destination: it gets no lease, the check keeps its own, and the next
+    /// lease reads the open wallet.
+    func testALinkLeaseAfterASwitchDoesNotClaimToTheWalletFromBefore() async throws {
+        let (manager, from, target) = managerForLinkLeases()
+        let runtime = EnvelopeRuntime.shared
+        XCTAssertFalse(runtime.holdsActiveWallet, "The runtime starts free")
+
+        try await runtime.acquire(manager)
+        XCTAssertEqual(runtime.destination, .init(address: fromAddress, walletName: "From", walletId: from.id))
+        XCTAssertTrue(runtime.holdsOpenWalletsDestination(manager))
+
+        XCTAssertNotNil(manager.prepareSwitchToWallet(id: target.id))
+        XCTAssertEqual(manager.activeWallet?.id, target.id)
+        XCTAssertFalse(runtime.holdsOpenWalletsDestination(manager), "A claim sends nothing now")
+        do {
+            try await runtime.acquire(manager)
+            XCTFail("A claim on Target got a lease that pays \(runtime.destination?.walletName ?? "no wallet")")
+            runtime.release()
+        } catch {
+            XCTAssertEqual(error as? EnvelopeRuntime.RuntimeError, .walletBusy)
+        }
+        XCTAssertTrue(runtime.holdsActiveWallet, "The running check keeps its lease")
+
+        // The check ends and the wallet comes back. The next lease reads
+        // the open wallet.
+        runtime.release()
+        await runtime.waitForActiveWallet()
+        XCTAssertFalse(runtime.holdsActiveWallet)
+        XCTAssertNil(runtime.destination)
+        XCTAssertFalse(runtime.holdsOpenWalletsDestination(manager), "No destination, no claim")
+        manager.primaryAddress = targetAddress
+        try await runtime.acquire(manager)
+        XCTAssertEqual(runtime.destination, .init(address: targetAddress, walletName: "Target", walletId: target.id))
+        XCTAssertTrue(runtime.holdsOpenWalletsDestination(manager))
+        runtime.release()
+        await runtime.waitForActiveWallet()
+    }
+
+    /// The same when the check has ended and the wallet's restart only
+    /// waits its short delay: the refused lease must not leave the wallet
+    /// stopped.
+    func testARefusedLinkLeaseStillGivesTheWalletBack() async throws {
+        let (manager, _, target) = managerForLinkLeases()
+        let runtime = EnvelopeRuntime.shared
+        try await runtime.acquire(manager)
+        runtime.release()
+        XCTAssertTrue(runtime.holdsActiveWallet, "The restart waits its delay")
+
+        XCTAssertNotNil(manager.prepareSwitchToWallet(id: target.id))
+        do {
+            try await runtime.acquire(manager)
+            XCTFail("A claim on Target got a lease that pays \(runtime.destination?.walletName ?? "no wallet")")
+            runtime.release()
+        } catch {
+            XCTAssertEqual(error as? EnvelopeRuntime.RuntimeError, .walletBusy)
+        }
+        await runtime.waitForActiveWallet()
+        XCTAssertFalse(runtime.holdsActiveWallet, "The wallet is given back")
+        XCTAssertNil(runtime.destination)
+    }
+
+    /// With no switch, a second screen joins the first screen's lease.
+    func testASecondLinkLeaseOnTheSameWalletJoins() async throws {
+        let (manager, from, _) = managerForLinkLeases()
+        let runtime = EnvelopeRuntime.shared
+        try await runtime.acquire(manager)
+        try await runtime.acquire(manager)
+        XCTAssertEqual(runtime.destination?.walletId, from.id)
+        runtime.release()
+        XCTAssertTrue(runtime.holdsActiveWallet)
+        runtime.release()
+        await runtime.waitForActiveWallet()
+        XCTAssertFalse(runtime.holdsActiveWallet)
+    }
+
+    func testALinkLeaseKeepsItsDestinationOnlyForTheOpenWallet() {
+        let open = UUID()
+        XCTAssertTrue(EnvelopeRuntime.destinationIsCurrent(heldFor: open, activeWalletId: open))
+        XCTAssertFalse(EnvelopeRuntime.destinationIsCurrent(heldFor: open, activeWalletId: UUID()))
+        XCTAssertFalse(EnvelopeRuntime.destinationIsCurrent(heldFor: open, activeWalletId: nil))
+        XCTAssertFalse(EnvelopeRuntime.destinationIsCurrent(heldFor: nil, activeWalletId: open))
+        XCTAssertTrue(EnvelopeRuntime.destinationIsCurrent(heldFor: nil, activeWalletId: nil), "No wallet list: nothing to switch")
+    }
+
     func testASwitchShowsOnlyTheNextWalletsRows() async throws {
         let running = SpyWallet()
         running.transactions = [row("from-1")]

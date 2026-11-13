@@ -441,4 +441,20 @@ final class TorNetworkTests: XCTestCase {
         // Onion nodes are not probed, as before.
         XCTAssertFalse(recorded.contains { $0.host.hasSuffix(".onion") })
     }
+
+    // MARK: Pages that load outside the app
+
+    /// DI6. The block explorer page loads in an in-app Safari page, which
+    /// iOS runs outside the app: it never takes the Tor route. With Tor on
+    /// there is no page to open, so the row is not shown.
+    func testNoBlockExplorerPageWithTorOn() throws {
+        let txid = String(repeating: "ab", count: 32)
+        let page = try XCTUnwrap(TransactionDetailLogic.blockExplorerPage(txid: txid, isTestnet: false, torOn: false))
+        XCTAssertEqual(page.absoluteString, "https://xmrchain.net/tx/\(txid)")
+        let testnetPage = try XCTUnwrap(TransactionDetailLogic.blockExplorerPage(txid: txid, isTestnet: true, torOn: false))
+        XCTAssertEqual(testnetPage.absoluteString, "https://testnet.xmrchain.net/tx/\(txid)")
+
+        XCTAssertNil(TransactionDetailLogic.blockExplorerPage(txid: txid, isTestnet: false, torOn: true))
+        XCTAssertNil(TransactionDetailLogic.blockExplorerPage(txid: txid, isTestnet: true, torOn: true))
+    }
 }

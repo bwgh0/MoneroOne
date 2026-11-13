@@ -10,6 +10,8 @@ struct TransactionDetailView: View {
     @EnvironmentObject var priceService: PriceService
     @EnvironmentObject var priceHistoryService: PriceHistoryService
     @AppStorage("isTestnet") private var isTestnet = false
+    /// The Tor switch (`TorNetwork.isEnabled`).
+    @AppStorage(TorNetwork.enabledKey) private var torOn = false
     /// A payment link transaction takes the link's title.
     @ObservedObject private var paymentLinks = EnvelopeStore.shared
     /// False in the open Duo's Activity split, where the dashboard sets the bars.
@@ -117,11 +119,12 @@ struct TransactionDetailView: View {
     }
 
     private var blockExplorerURL: URL? {
-        if isTestnet {
-            return URL(string: "https://testnet.xmrchain.net/tx/\(transaction.id)")
-        } else {
-            return URL(string: "https://xmrchain.net/tx/\(transaction.id)")
-        }
+        TransactionDetailLogic.blockExplorerURL(txid: transaction.id, isTestnet: isTestnet)
+    }
+
+    /// Nil with Tor on: the row is not shown.
+    private var blockExplorerPage: URL? {
+        TransactionDetailLogic.blockExplorerPage(txid: transaction.id, isTestnet: isTestnet, torOn: torOn)
     }
 
     var body: some View {
@@ -295,7 +298,7 @@ struct TransactionDetailView: View {
                     txKeyRow
                 }
 
-                if let url = blockExplorerURL {
+                if let url = blockExplorerPage {
                     Button {
                         explorerURL = url
                     } label: {
@@ -518,6 +521,22 @@ struct TransactionDetailLine: Equatable {
 }
 
 enum TransactionDetailLogic {
+    /// The transaction's page on the block explorer, as "Copy All" writes
+    /// it. Text only: nothing loads.
+    static func blockExplorerURL(txid: String, isTestnet: Bool) -> URL? {
+        URL(string: "https://\(isTestnet ? "testnet." : "")xmrchain.net/tx/\(txid)")
+    }
+
+    /// The page "View in Block Explorer" opens, nil when the row is not
+    /// shown. The page loads in an in-app Safari page, which iOS runs
+    /// outside the app: the request never takes the Tor route, and the site
+    /// would see the IP address next to this transaction. So with Tor on
+    /// there is no page.
+    static func blockExplorerPage(txid: String, isTestnet: Bool, torOn: Bool) -> URL? {
+        guard !torOn else { return nil }
+        return blockExplorerURL(txid: txid, isTestnet: isTestnet)
+    }
+
     /// MoneroKit stores 0 for a fee that wallet2 cannot compute (a
     /// pre-RingCT transaction with inputs from another wallet), so a sent
     /// transaction with a 0 fee shows "Not available". Only sent

@@ -34,6 +34,20 @@ class MoneroWallet: ObservableObject {
         return kit?.runtimePrimaryAddress ?? ""
     }
 
+    /// The primary address wallet2 read from the wallet it opened in this
+    /// session. Empty until the wallet opens. Unlike `primaryAddress`, never
+    /// an address the app kept: for a hardware wallet this is the address
+    /// of the wallet that the connected device opened or made.
+    var openedPrimaryAddress: String {
+        kit?.openedPrimaryAddress ?? ""
+    }
+
+    /// wallet2's error text when a hardware wallet did not open cleanly.
+    /// Empty when it opened cleanly and before it opens.
+    var deviceOpenError: String {
+        kit?.deviceOpenError ?? ""
+    }
+
     /// The actual refresh-from-block-height as set by the C++ wallet.
     /// For Polyseed, this is the decoded birthday height.
     var refreshFromBlockHeight: UInt64 {

@@ -321,6 +321,99 @@ class WalletManager: ObservableObject {
         return .start
     }
 
+    // MARK: The connected Trezor must hold this wallet's keys
+
+    /// True when the FULL wallet that the connected device opened or made
+    /// is the wallet on screen: its primary address is the address the
+    /// wallet entry keeps. An empty address never matches.
+    nonisolated static func deviceMatchesWallet(deviceAddress: String, walletAddress: String) -> Bool {
+        !deviceAddress.isEmpty && deviceAddress == walletAddress
+    }
+
+    /// wallet2 refuses a device wallet's file when the connected device
+    /// gives another address: "Device wallet does not match wallet address.
+    /// ... Device address: <device>, wallet address: <file>".
+    /// The device address in that text. Nil when `openError` is another
+    /// error. Empty when the text names no device address.
+    nonisolated static func deviceAddress(inMismatch openError: String) -> String? {
+        guard openError.range(of: "does not match wallet address", options: .caseInsensitive) != nil else { return nil }
+        guard let marker = openError.range(of: "Device address:", options: .caseInsensitive) else { return "" }
+        return String(openError[marker.upperBound...]
+            .drop { $0.isWhitespace }
+            .prefix { !$0.isWhitespace && $0 != "," })
+    }
+
+    /// What the error of a hardware open says about the connected device.
+    /// `.otherWallet`: the device holds other keys than this wallet's. The
+    /// heal must not run then: it would delete this wallet's FULL file (and
+    /// the tx keys of its past sends) and make the other wallet in its place.
+    /// `.otherFile`: the device is this wallet's, so the file on disk is
+    /// another wallet's. `.openFailed`: every other error.
+    nonisolated static func deviceCheck(afterOpenError openError: String, walletAddress: String) -> DeviceWalletCheck {
+        guard let device = deviceAddress(inMismatch: openError) else { return .openFailed(error: openError) }
+        return deviceMatchesWallet(deviceAddress: device, walletAddress: walletAddress) ? .otherFile : .otherWallet
+    }
+
+    /// True when `openError` is wallet2's mismatch text and the device in it
+    /// is not this wallet's.
+    nonisolated static func deviceHoldsOtherWallet(openError: String, walletAddress: String) -> Bool {
+        deviceCheck(afterOpenError: openError, walletAddress: walletAddress) == .otherWallet
+    }
+
+    /// The heal deletes this wallet's FULL folder and makes it again from
+    /// the connected device. It does not run after an open that failed at
+    /// the device (no connection, no address from it): the file is not at
+    /// fault then, and nothing says that the device holds this wallet's
+    /// keys. A folder that this session made holds nothing to lose.
+    nonisolated static func healAllowed(after check: DeviceWalletCheck, sessionMadeFolder: Bool) -> Bool {
+        guard !sessionMadeFolder, case .openFailed(let error) = check else { return true }
+        return error.range(of: "device", options: .caseInsensitive) == nil
+    }
+
+    /// How the wait for the FULL wallet's own address ended.
+    enum DeviceWalletCheck: Equatable {
+        /// The device opened or made this wallet.
+        case matches
+        /// The device holds other keys than this wallet's.
+        case otherWallet
+        /// The device holds this wallet's keys, and the file on disk is
+        /// another wallet's (an older session with another Trezor made it).
+        case otherFile
+        /// The open failed for another reason: `error` is wallet2's text.
+        case openFailed(error: String)
+        /// No address and no error in time.
+        case noAnswer
+        case cancelled
+    }
+
+    /// The longest wait for the FULL wallet's address. A first open makes
+    /// the wallet from the device, and the user confirms that on the Trezor.
+    static let deviceAddressWait: TimeInterval = 600
+
+    /// Waits until the FULL wallet opened, then compares its address with
+    /// the wallet entry's. Runs after `createFromDevice` and before the
+    /// session syncs, signs or saves anything.
+    private func checkDeviceWallet(_ fullWallet: MoneroWallet, walletAddress: String) async -> DeviceWalletCheck {
+        let deadline = Date().addingTimeInterval(Self.deviceAddressWait)
+        while true {
+            if hardwareSessionCancelled { return .cancelled }
+            // The error first: after a failed open the wallet can still
+            // list the file's address, which says nothing about the device.
+            let openError = fullWallet.deviceOpenError
+            if !openError.isEmpty {
+                return Self.deviceCheck(afterOpenError: openError, walletAddress: walletAddress)
+            }
+            let address = fullWallet.openedPrimaryAddress
+            if !address.isEmpty {
+                return Self.deviceMatchesWallet(deviceAddress: address, walletAddress: walletAddress) ? .matches : .otherWallet
+            }
+            // The open threw: wallet2 kept no wallet, so no address comes.
+            if case .error(let message) = fullWallet.syncState { return .openFailed(error: message) }
+            if Date() >= deadline { return .noAnswer }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
     /// The sheet's Cancel. The session stops at its next step: the FULL
     /// wallet stops (also while it waits for MoneroKit's slot) and the view
     /// wallet starts again on the screen the user is on. A send the Trezor
@@ -617,15 +710,28 @@ class WalletManager: ObservableObject {
         //    per-tx keys of past device sends stored only in that cache.
         var fullWallet = MoneroWallet()
         var healedFullCache = false
+        // A FULL folder that is on disk before this session holds the tx
+        // keys of past sends: the session deletes it only in the heal.
+        var sessionMadeFullFolder = !Self.walletCacheExists(walletId: deviceWalletId)
+        var deviceCheck = DeviceWalletCheck.noAnswer
+        #if DEBUG
+        let openFullForTesting = openFullWalletForTesting
+        #else
+        let openFullForTesting: (@MainActor (String) async throws -> MoneroWallet)? = nil
+        #endif
         while true {
             hardwareSessionState = .openingFull
             do {
-                try await fullWallet.createFromDevice(
-                    deviceName: "Trezor",
-                    walletId: deviceWalletId,
-                    restoreHeight: active.restoreHeight,
-                    networkType: networkType
-                )
+                if let openFullForTesting {
+                    fullWallet = try await openFullForTesting(deviceWalletId)
+                } else {
+                    try await fullWallet.createFromDevice(
+                        deviceName: "Trezor",
+                        walletId: deviceWalletId,
+                        restoreHeight: active.restoreHeight,
+                        networkType: networkType
+                    )
+                }
             } catch {
                 TrezorLog.log("[Session] FULL open FAILED: %@", error.localizedDescription)
                 await fullWallet.stopAsync()
@@ -633,9 +739,49 @@ class WalletManager: ObservableObject {
                 return
             }
 
-            if hardwareSessionCancelled {
+            // The connected Trezor must hold this wallet's keys before the
+            // session syncs, signs or saves anything. A Trezor with other
+            // keys (a new seed, a second Trezor) would sign from its own
+            // wallet and put that wallet's balance and history under this
+            // wallet's name.
+            deviceCheck = await checkDeviceWallet(fullWallet, walletAddress: viewKeys.address)
+            switch deviceCheck {
+            case .matches, .openFailed:
+                // After an open that failed for another reason the session
+                // goes on as before (when the sync fails, the heal makes the
+                // wallet again, and this check runs on the new wallet).
+                break
+            case .otherFile:
+                // The file is not this wallet's: this wallet's Trezor makes
+                // it again, once.
+                TrezorLog.log("[Session] the FULL file on disk is another wallet's (healed before: %@)", healedFullCache ? "yes" : "no")
+                let openError = fullWallet.deviceOpenError
+                await fullWallet.stopAsync()
+                guard !healedFullCache else {
+                    await failSessionAndRestoreView(message: String(localized: "Couldn't open device wallet: \(openError)"), viewKeys: viewKeys, lockCount: openLockCount)
+                    return
+                }
+                healedFullCache = true
+                wipeWalletCache(walletId: deviceWalletId)
+                sessionMadeFullFolder = true
+                fullWallet = MoneroWallet()
+                continue
+            case .cancelled:
                 await fullWallet.stopAsync()
                 await endCancelledSession(viewKeys: viewKeys, lockCount: openLockCount)
+                return
+            case .otherWallet:
+                TrezorLog.log("[Session] the connected device holds another wallet than this wallet entry (made the folder: %@)", sessionMadeFullFolder ? "yes" : "no")
+                await fullWallet.stopAsync()
+                // The folder this session made holds the other wallet: it
+                // goes. A folder from before stays as it is.
+                if sessionMadeFullFolder { wipeWalletCache(walletId: deviceWalletId) }
+                await failSessionAndRestoreView(message: String(localized: "This Trezor holds a different wallet."), viewKeys: viewKeys, lockCount: openLockCount)
+                return
+            case .noAnswer:
+                TrezorLog.log("[Session] FULL wallet gave no address in time")
+                await fullWallet.stopAsync()
+                await failSessionAndRestoreView(message: String(localized: "Trezor didn't respond. Reconnect and try again."), viewKeys: viewKeys, lockCount: openLockCount)
                 return
             }
             hardwareSessionState = .syncingFull(progress: 0, blocksRemaining: nil)
@@ -663,14 +809,28 @@ class WalletManager: ObservableObject {
                     await endCancelledSession(viewKeys: viewKeys, lockCount: openLockCount)
                     return
                 }
+                let walletError = fullWallet.latestErrorString
                 TrezorLog.log("[Session] FULL refresh FAILED: %@ | wallet2: %@",
-                              error.localizedDescription, fullWallet.latestErrorString)
+                              error.localizedDescription, walletError)
                 await fullWallet.stopAsync()
 
-                if !healedFullCache {
+                // No heal for a Trezor that holds other keys: this wallet's
+                // FULL file and the tx keys of its past sends stay.
+                if [error.localizedDescription, walletError].contains(where: {
+                    Self.deviceHoldsOtherWallet(openError: $0, walletAddress: viewKeys.address)
+                }) {
+                    TrezorLog.log("[Session] no heal: the connected device holds another wallet")
+                    await failSessionAndRestoreView(message: String(localized: "This Trezor holds a different wallet."), viewKeys: viewKeys, lockCount: openLockCount)
+                    return
+                }
+
+                let mayHeal = Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder)
+                if !mayHeal { TrezorLog.log("[Session] no heal: the open failed at the device, the FULL file stays") }
+                if !healedFullCache, mayHeal {
                     healedFullCache = true
                     TrezorLog.log("[Session] wiping FULL cache %@ and re-restoring from device", deviceWalletId)
                     wipeWalletCache(walletId: deviceWalletId)
+                    sessionMadeFullFolder = true
                     fullWallet = MoneroWallet()
                     continue
                 }
@@ -678,6 +838,17 @@ class WalletManager: ObservableObject {
                 await failSessionAndRestoreView(message: String(localized: "Device wallet sync failed: \(error.localizedDescription)"), viewKeys: viewKeys, lockCount: openLockCount)
                 return
             }
+        }
+
+        // An open that failed and then synced all the same: the address
+        // check is still owed before a key image or a signature is asked.
+        if case .openFailed(let openError) = deviceCheck,
+           !Self.deviceMatchesWallet(deviceAddress: fullWallet.openedPrimaryAddress, walletAddress: viewKeys.address) {
+            TrezorLog.log("[Session] FULL synced after a failed open, and its address is %@",
+                          fullWallet.openedPrimaryAddress.isEmpty ? "empty" : "another wallet's")
+            await fullWallet.stopAsync()
+            await failSessionAndRestoreView(message: String(localized: "Couldn't open device wallet: \(openError)"), viewKeys: viewKeys, lockCount: openLockCount)
+            return
         }
 
         // 4. Cold key image sync — but skip if we did one very
@@ -1448,6 +1619,9 @@ class WalletManager: ObservableObject {
     /// Tests set this so an unlock, a switch or a Trezor session opens a
     /// wallet without wallet2 or a node. It gets the ID of the wallet.
     var openWalletForTesting: (@MainActor (UUID?) async throws -> MoneroWallet)?
+    /// Tests set this so a Trezor session opens its FULL wallet without
+    /// wallet2 or a device. It gets the FULL wallet's cache id.
+    var openFullWalletForTesting: (@MainActor (String) async throws -> MoneroWallet)?
     #endif
     private var reachabilityRetryCount: Int = 0
     private var currentReachabilityTask: URLSessionDataTask?
@@ -1680,6 +1854,12 @@ class WalletManager: ObservableObject {
         let dir = appSupport.appendingPathComponent("MoneroKit").appendingPathComponent(walletId)
         try? fm.removeItem(at: dir)
         keychain.deleteWalletFilePassword(cacheId: walletId, folder: dir)
+    }
+
+    /// True when a MoneroKit cache folder is on disk for this wallet id.
+    nonisolated static func walletCacheExists(walletId: String) -> Bool {
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return true }
+        return FileManager.default.fileExists(atPath: appSupport.appendingPathComponent("MoneroKit").appendingPathComponent(walletId).path)
     }
 
     private func cleanOrphanedWalletCaches() {

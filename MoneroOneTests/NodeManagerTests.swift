@@ -1001,6 +1001,13 @@ private final class SpyWallet: MoneroWallet {
     /// The main address this wallet reports. Empty, as with no kit.
     var mainAddress = ""
     override var primaryAddress: String { mainAddress }
+
+    /// The address the opened wallet file reports, and the error text of a
+    /// hardware open that failed. Empty, as with no kit.
+    var openedAddress = ""
+    override var openedPrimaryAddress: String { openedAddress }
+    var openError = ""
+    override var deviceOpenError: String { openError }
 }
 
 /// The order of the steps a test watches.
@@ -1824,6 +1831,326 @@ final class SeedResetSyncTests: XCTestCase {
         XCTAssertTrue(manager.moneroWallet === second, "The unlock opens the wallet once")
         XCTAssertEqual(manager.activeWallet?.syncResetCount, 1, "The reset holds: the next open scans again")
         XCTAssertEqual(manager.primaryAddress, "address-of-A")
+    }
+}
+
+// MARK: - A Trezor session checks which wallet the device holds (IH1)
+
+final class TrezorWalletMatchTests: XCTestCase {
+    private let walletA = "4" + String(repeating: "A", count: 94)
+    private let walletB = "4" + String(repeating: "B", count: 94)
+
+    /// wallet2's text when the connected device does not hold the keys of
+    /// the wallet file.
+    private func mismatch(device: String, file: String) -> String {
+        "Device wallet does not match wallet address. Device address: \(device), wallet address: \(file)"
+    }
+
+    func testTheDeviceMatchesOnlyOnTheSameAddress() {
+        XCTAssertTrue(WalletManager.deviceMatchesWallet(deviceAddress: walletA, walletAddress: walletA))
+        XCTAssertFalse(WalletManager.deviceMatchesWallet(deviceAddress: walletB, walletAddress: walletA))
+        XCTAssertFalse(WalletManager.deviceMatchesWallet(deviceAddress: "", walletAddress: walletA))
+        XCTAssertFalse(WalletManager.deviceMatchesWallet(deviceAddress: "", walletAddress: ""))
+    }
+
+    func testAMismatchFromAnotherDeviceSkipsTheHeal() {
+        XCTAssertTrue(WalletManager.deviceHoldsOtherWallet(
+            openError: mismatch(device: walletB, file: walletA), walletAddress: walletA))
+    }
+
+    /// The file on disk belongs to another wallet and this wallet's own
+    /// Trezor is connected, so the file is made again.
+    func testAMismatchFromThisWalletsDeviceStillHeals() {
+        XCTAssertFalse(WalletManager.deviceHoldsOtherWallet(
+            openError: mismatch(device: walletA, file: walletB), walletAddress: walletA))
+    }
+
+    func testAMismatchWithNoDeviceAddressSkipsTheHeal() {
+        XCTAssertTrue(WalletManager.deviceHoldsOtherWallet(
+            openError: "Device wallet does not match wallet address.", walletAddress: walletA))
+    }
+
+    func testOtherOpenErrorsStillHeal() {
+        XCTAssertFalse(WalletManager.deviceHoldsOtherWallet(openError: "failed to get hashes", walletAddress: walletA))
+        XCTAssertFalse(WalletManager.deviceHoldsOtherWallet(openError: "", walletAddress: walletA))
+    }
+
+    /// The real text of wallet2 0.18 (wallet2.cpp, load_keys_buf).
+    func testTheOpenErrorNamesWhatTheDeviceHolds() {
+        func real(device: String, file: String) -> String {
+            "internal error: Device wallet does not match wallet address. If the device uses the passphrase feature, "
+                + "please check whether the passphrase was entered correctly (it may have been misspelled - different "
+                + "passphrases generate different wallets, passphrase is case-sensitive). "
+                + "Device address: \(device), wallet address: \(file)"
+        }
+        XCTAssertEqual(WalletManager.deviceCheck(afterOpenError: real(device: walletB, file: walletA), walletAddress: walletA), .otherWallet)
+        XCTAssertEqual(WalletManager.deviceCheck(afterOpenError: real(device: walletA, file: walletB), walletAddress: walletA), .otherFile)
+        XCTAssertEqual(WalletManager.deviceCheck(afterOpenError: "Device wallet does not match wallet address.", walletAddress: walletA),
+                       .otherWallet, "no device address in the text: never this wallet's")
+        let other = "internal error: Could not connect to the device Trezor"
+        XCTAssertEqual(WalletManager.deviceCheck(afterOpenError: other, walletAddress: walletA), .openFailed(error: other))
+    }
+
+    /// The heal deletes the wallet's FULL folder. After an open that failed
+    /// at the device, a folder from before the session stays.
+    func testNoHealAfterAnOpenThatFailedAtTheDevice() {
+        typealias Manager = WalletManager
+        for text in ["internal error: Could not connect to the device Trezor", "internal error: Could not initialize the device Trezor",
+                     "internal error: Cannot get a device address", "internal error: Could not set device name Trezor"] {
+            XCTAssertFalse(Manager.healAllowed(after: .openFailed(error: text), sessionMadeFolder: false), text)
+            XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: text), sessionMadeFolder: true), "nothing to lose: \(text)")
+        }
+        // The file opened with this wallet's Trezor and the sync failed: the
+        // case the heal is for.
+        XCTAssertTrue(Manager.healAllowed(after: .matches, sessionMadeFolder: false))
+        // The file itself did not open.
+        XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: "invalid password"), sessionMadeFolder: false))
+        XCTAssertTrue(Manager.healAllowed(after: .openFailed(error: "failed to get hashes"), sessionMadeFolder: false))
+    }
+}
+
+/// A Trezor session with a FULL wallet that no wallet2 and no device back.
+/// The wallet entry keeps address A. The session must stop before it syncs,
+/// signs or saves anything when the connected Trezor holds another wallet.
+@MainActor
+final class TrezorSessionWalletCheckTests: XCTestCase {
+
+    private let pin = "123456"
+    private let keychain = KeychainStorage()
+    private let walletA = "4" + String(repeating: "A", count: 94)
+    private let walletB = "4" + String(repeating: "B", count: 94)
+    private let otherWalletText = String(localized: "This Trezor holds a different wallet.")
+    private var savedSettings: SavedNodeSettings!
+    private var info: WalletInfo!
+    private var states: [WalletManager.HardwareSessionState] = []
+    private var watch: AnyCancellable?
+
+    override func setUp() async throws {
+        savedSettings = SavedNodeSettings()
+        ["selectedNodeURL", "customNodes", "isTestnet"].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        UserDefaults.standard.set("http://localhost:1", forKey: "selectedNodeURL")
+        info = WalletInfo(id: UUID(), name: "Trezor", source: .hardware(.trezor(TrezorBinding(model: "Safe 7", deviceId: "T1"))),
+                          createdAt: Date(), restoreHeight: 3_412_345, syncResetCount: 0, userCreatedSubaddressIndices: [],
+                          cachedPrimaryAddress: walletA, cachedBalance: nil,
+                          derivedWalletId: "ih1-test-view-\(UUID().uuidString)", deviceWalletId: "ih1-test-full-\(UUID().uuidString)")
+        try keychain.saveViewOnly(address: walletA, viewKey: "view key", pin: pin, walletId: info.id)
+        states = []
+    }
+
+    override func tearDown() async throws {
+        watch = nil
+        keychain.deleteViewOnly(walletId: info.id)
+        try? FileManager.default.removeItem(at: fullFolder)
+        snapshotFiles.forEach { try? FileManager.default.removeItem(at: $0) }
+        savedSettings.restore()
+    }
+
+    private var appSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+
+    /// Where MoneroKit keeps the FULL wallet of this entry.
+    private var fullFolder: URL {
+        appSupport.appendingPathComponent("MoneroKit").appendingPathComponent(info.deviceWalletId ?? "none")
+    }
+
+    private var snapshotFiles: [URL] {
+        ["HardwareTxSnapshots", "HardwareBalanceSnapshots"].map {
+            appSupport.appendingPathComponent("MoneroOne").appendingPathComponent($0).appendingPathComponent("\(info.id.uuidString).json")
+        }
+    }
+
+    /// The FULL folder with a wallet file in it, as wallet2 makes it.
+    private func makeFullFolder() throws {
+        try FileManager.default.createDirectory(at: fullFolder, withIntermediateDirectories: true)
+        try Data("cache".utf8).write(to: fullFolder.appendingPathComponent("wallet"))
+    }
+
+    private var fullFolderExists: Bool {
+        FileManager.default.fileExists(atPath: fullFolder.appendingPathComponent("wallet").path)
+    }
+
+    private func mismatch(device: String, file: String) -> String {
+        "internal error: Device wallet does not match wallet address. Device address: \(device), wallet address: \(file)"
+    }
+
+    /// An unlocked manager with the Trezor entry open as a view wallet.
+    /// `viewAgain` is the view wallet that opens when the session ends.
+    private func managerRunning() async -> (manager: WalletManager, viewAgain: SpyWallet) {
+        let manager = WalletManager()
+        manager.activeWallet = info
+        manager.isUnlocked = true
+        manager.setCurrentPinForTesting(pin)
+        let view = SpyWallet()
+        manager.openRestartedWalletForTesting = { _ in view }
+        XCTAssertTrue(manager.restartActiveWallet(with: .viewKeys(walletId: info.id, pin: pin)))
+        await manager.restartTask?.value
+        XCTAssertTrue(manager.moneroWallet === view)
+        let viewAgain = SpyWallet()
+        manager.openWalletForTesting = { _ in viewAgain }
+        watch = manager.$hardwareSessionState.sink { [weak self] in self?.states.append($0) }
+        return (manager, viewAgain)
+    }
+
+    /// A FULL wallet that logs its steps. A session that reaches the sync
+    /// is cancelled there, so a test ends at once and does not wait for a
+    /// sync that never comes.
+    private func fullWallet(_ manager: WalletManager, events: EventLog, opened: String = "", openError: String = "") -> SpyWallet {
+        let wallet = SpyWallet()
+        wallet.openedAddress = opened
+        wallet.openError = openError
+        wallet.log = { [weak manager] step in
+            events.add(step)
+            if step == "startSync" { manager?.cancelHardwareSession() }
+        }
+        return wallet
+    }
+
+    private func assertNothingWasSyncedSignedOrSaved(_ events: EventLog, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(events.items.contains("startSync"), "the FULL wallet never syncs", file: file, line: line)
+        XCTAssertTrue(events.items.contains("stopped"), "the FULL wallet stops", file: file, line: line)
+        for state in states {
+            switch state {
+            case .syncingFull, .syncingKeyImages, .signing, .broadcasting, .complete:
+                XCTFail("the session went on to \(state)", file: file, line: line)
+            default:
+                break
+            }
+        }
+        for snapshot in snapshotFiles {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: snapshot.path), "no snapshot under this wallet: \(snapshot.lastPathComponent)", file: file, line: line)
+        }
+    }
+
+    /// The first session of the wallet: wallet2 makes the FULL wallet from
+    /// the Trezor that is connected, and that Trezor holds wallet B.
+    func testAnotherTrezorOnTheFirstSessionSavesNothing() async throws {
+        let (manager, viewAgain) = await managerRunning()
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] id in
+            XCTAssertEqual(id, info.deviceWalletId)
+            opens += 1
+            try makeFullFolder()
+            return fullWallet(manager, events: events, opened: walletB)
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(manager.hardwareSessionState, .failed(message: otherWalletText))
+        XCTAssertEqual(manager.lastHardwareSessionOutcome, .failed(message: otherWalletText, mayHaveSent: false))
+        XCTAssertEqual(opens, 1, "no second try with the same Trezor")
+        assertNothingWasSyncedSignedOrSaved(events)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fullFolder.path), "the folder this session made holds wallet B: it goes")
+        XCTAssertTrue(manager.moneroWallet === viewAgain, "the view wallet of this entry runs again")
+    }
+
+    /// A send with the other Trezor: nothing is built or signed.
+    func testAnotherTrezorSendsNothing() async throws {
+        let (manager, _) = await managerRunning()
+        let events = EventLog()
+        manager.openFullWalletForTesting = { [self] _ in
+            try makeFullFolder()
+            return fullWallet(manager, events: events, opened: walletB)
+        }
+
+        let txId = await manager.runHardwareSendSession(to: walletB, amount: 1, memo: nil)
+
+        XCTAssertNil(txId)
+        XCTAssertEqual(manager.hardwareSessionState, .failed(message: otherWalletText))
+        XCTAssertEqual(manager.lastHardwareSessionOutcome, .failed(message: otherWalletText, mayHaveSent: false))
+        XCTAssertFalse(manager.hardwareSendInFlight)
+        assertNothingWasSyncedSignedOrSaved(events)
+    }
+
+    /// The wallet has a FULL file from its own Trezor. wallet2 refuses the
+    /// file for the other Trezor, and can still list the file's address.
+    /// The file and the tx keys in it stay: no heal.
+    func testAnotherTrezorKeepsTheFullFileFromBefore() async throws {
+        try makeFullFolder()
+        let (manager, viewAgain) = await managerRunning()
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] _ in
+            opens += 1
+            return fullWallet(manager, events: events, opened: walletA, openError: mismatch(device: walletB, file: walletA))
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(manager.hardwareSessionState, .failed(message: otherWalletText))
+        XCTAssertEqual(opens, 1, "the file is not made again from the other Trezor")
+        assertNothingWasSyncedSignedOrSaved(events)
+        XCTAssertTrue(fullFolderExists, "this wallet's FULL file stays")
+        XCTAssertTrue(manager.moneroWallet === viewAgain)
+    }
+
+    /// The FULL file opens cleanly, to wallet B (a session of an older build
+    /// made it with the other Trezor, and that Trezor is connected again).
+    /// The session did not make the folder, so it does not delete it.
+    func testAFullFileOfAnotherWalletIsNotUsed() async throws {
+        try makeFullFolder()
+        let (manager, _) = await managerRunning()
+        let events = EventLog()
+        manager.openFullWalletForTesting = { [self] _ in fullWallet(manager, events: events, opened: walletB) }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(manager.hardwareSessionState, .failed(message: otherWalletText))
+        assertNothingWasSyncedSignedOrSaved(events)
+        XCTAssertTrue(fullFolderExists)
+    }
+
+    /// The same file with this wallet's own Trezor: wallet2 says the device
+    /// holds A and the file holds B. The file is made again from the Trezor.
+    func testThisWalletsTrezorMakesAnotherWalletsFileAgain() async throws {
+        try makeFullFolder()
+        let (manager, viewAgain) = await managerRunning()
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] _ in
+            opens += 1
+            if opens == 1 {
+                return fullWallet(manager, events: events, opened: walletB, openError: mismatch(device: walletA, file: walletB))
+            }
+            events.add(fullFolderExists ? "open, old file left" : "open, old file gone")
+            return fullWallet(manager, events: events, opened: walletA)
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(events.items, ["stop", "stopped", "open, old file gone", "startSync", "stop", "stopped"])
+        XCTAssertEqual(manager.hardwareSessionState, .idle, "the test cancelled the session at the sync")
+        XCTAssertTrue(manager.moneroWallet === viewAgain)
+    }
+
+    /// The control: this wallet's Trezor goes on to the sync.
+    func testThisWalletsTrezorGoesOnToTheSync() async throws {
+        try makeFullFolder()
+        let (manager, _) = await managerRunning()
+        let events = EventLog()
+        manager.openFullWalletForTesting = { [self] _ in fullWallet(manager, events: events, opened: walletA) }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(events.items, ["startSync", "stop", "stopped"])
+        XCTAssertTrue(fullFolderExists)
+    }
+
+    /// An open that threw leaves no wallet and no address. The session does
+    /// not wait for an address that never comes.
+    func testAnOpenThatThrewDoesNotWaitForAnAddress() async throws {
+        let (manager, _) = await managerRunning()
+        let events = EventLog()
+        manager.openFullWalletForTesting = { [self] _ in
+            let wallet = fullWallet(manager, events: events)
+            wallet.syncState = .error("Wallet failed to start")
+            return wallet
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(events.items, ["startSync", "stop", "stopped"], "the session goes on as before the address check")
     }
 }
 

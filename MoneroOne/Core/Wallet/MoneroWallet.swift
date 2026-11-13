@@ -48,6 +48,13 @@ class MoneroWallet: ObservableObject {
         kit?.deviceOpenError ?? ""
     }
 
+    /// True once the node answered this wallet in this session. Unlike
+    /// `daemonHeight`, never true from the heights that an earlier session
+    /// stored.
+    var nodeAnswered: Bool {
+        kit?.nodeAnswered ?? false
+    }
+
     /// The actual refresh-from-block-height as set by the C++ wallet.
     /// For Polyseed, this is the decoded birthday height.
     var refreshFromBlockHeight: UInt64 {

@@ -1051,6 +1051,11 @@ private final class SpyWallet: MoneroWallet {
     var openError = ""
     override var deviceOpenError: String { openError }
 
+    /// Whether the node answered this wallet in this session. False, as
+    /// with no kit.
+    var answered = false
+    override var nodeAnswered: Bool { answered }
+
     /// What Backup Seed's other formats and Export View Key read from the
     /// live wallet. Nil, as with no kit.
     var legacyWords: [String]?
@@ -2222,6 +2227,65 @@ final class TrezorSessionWalletCheckTests: XCTestCase {
         await manager.runHardwareSyncSession()
 
         XCTAssertEqual(events.items, ["startSync", "stop", "stopped"], "the session goes on as before the address check")
+    }
+
+    private var syncTimedOutText: String {
+        String(localized: "Device wallet sync failed: \(String(localized: "Timed out waiting for device wallet to sync."))")
+    }
+
+    /// A FULL wallet of this wallet's Trezor that syncs until the wait runs
+    /// out (the test's short timeout). It does not cancel the session.
+    private func slowFullWallet(events: EventLog, daemonHeight: UInt64, walletHeight: UInt64, nodeAnswered: Bool) -> SpyWallet {
+        let wallet = SpyWallet()
+        wallet.openedAddress = walletA
+        wallet.daemonHeight = daemonHeight
+        wallet.walletHeight = walletHeight
+        wallet.answered = nodeAnswered
+        wallet.log = { events.add($0) }
+        return wallet
+    }
+
+    /// R-IC8: a FULL folder from before fills the daemon height from the
+    /// heights its last session stored. The node never answers this session,
+    /// and the wait runs out. The folder and the tx keys in it stay.
+    func testAStoredDaemonHeightIsNotAnAnswerFromTheNode() async throws {
+        try makeFullFolder()
+        let (manager, viewAgain) = await managerRunning()
+        manager.fullSyncTimeoutForTesting = 1
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] _ in
+            opens += 1
+            return slowFullWallet(events: events, daemonHeight: 3_669_455, walletHeight: 3_646_773, nodeAnswered: false)
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(opens, 1, "no heal: the node never answered in this session")
+        XCTAssertTrue(fullFolderExists, "the FULL file and the tx keys in it stay")
+        XCTAssertEqual(manager.lastHardwareSessionOutcome, .failed(message: syncTimedOutText, mayHaveSent: false))
+        XCTAssertTrue(manager.moneroWallet === viewAgain)
+    }
+
+    /// The control: the node answered in this session, and the scan stalled.
+    /// The heal makes the FULL file again, once.
+    func testAStallAfterTheNodeAnsweredStillHeals() async throws {
+        try makeFullFolder()
+        let (manager, _) = await managerRunning()
+        manager.fullSyncTimeoutForTesting = 1
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] _ in
+            opens += 1
+            if opens == 2 { events.add(fullFolderExists ? "open, old file left" : "open, old file gone") }
+            return slowFullWallet(events: events, daemonHeight: 3_669_455, walletHeight: 3_646_773, nodeAnswered: true)
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(opens, 2)
+        XCTAssertTrue(events.items.contains("open, old file gone"))
+        XCTAssertEqual(manager.lastHardwareSessionOutcome, .failed(message: syncTimedOutText, mayHaveSent: false))
     }
 
     /// Cancel closes the sheet while the session still winds down. The user

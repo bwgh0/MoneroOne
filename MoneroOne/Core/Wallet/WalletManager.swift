@@ -747,8 +747,10 @@ class WalletManager: ObservableObject {
         var deviceCheck = DeviceWalletCheck.noAnswer
         #if DEBUG
         let openFullForTesting = openFullWalletForTesting
+        let fullSyncTimeout = fullSyncTimeoutForTesting ?? 600
         #else
         let openFullForTesting: (@MainActor (String) async throws -> MoneroWallet)? = nil
+        let fullSyncTimeout: TimeInterval = 600
         #endif
         while true {
             hardwareSessionState = .openingFull
@@ -830,7 +832,7 @@ class WalletManager: ObservableObject {
             fullWallet.startSync()
 
             do {
-                try await waitForSyncedOrThrow(fullWallet, timeout: 600)
+                try await waitForSyncedOrThrow(fullWallet, timeout: fullSyncTimeout)
                 break
             } catch {
                 // Cancel: stop FULL (it may still wait for the kit slot) and
@@ -841,9 +843,10 @@ class WalletManager: ObservableObject {
                     return
                 }
                 let walletError = fullWallet.latestErrorString
-                // Read before the stop: a height from the node means the
-                // node answered this wallet.
-                let reachedNode = fullWallet.daemonHeight > 0
+                // Read before the stop: a height from the node in this
+                // session means the node answered this wallet. The heights
+                // that an earlier session stored do not count.
+                let reachedNode = fullWallet.nodeAnswered
                 TrezorLog.log("[Session] FULL refresh FAILED: %@ | wallet2: %@",
                               error.localizedDescription, walletError)
                 await fullWallet.stopAsync()
@@ -1683,6 +1686,8 @@ class WalletManager: ObservableObject {
     /// Tests set this so a Trezor session opens its FULL wallet without
     /// wallet2 or a device. It gets the FULL wallet's cache id.
     var openFullWalletForTesting: (@MainActor (String) async throws -> MoneroWallet)?
+    /// Tests set this so a Trezor session's FULL sync wait ends in seconds.
+    var fullSyncTimeoutForTesting: TimeInterval?
     #endif
     private var reachabilityRetryCount: Int = 0
     private var currentReachabilityTask: URLSessionDataTask?

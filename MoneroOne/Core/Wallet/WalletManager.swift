@@ -2674,11 +2674,13 @@ class WalletManager: ObservableObject {
     ///
     /// A restart in flight (a node or Tor route change) ends first: during
     /// it `moneroWallet` is nil, and its wallet would open later, beside
-    /// the envelope wallet. The wallet comes back through
-    /// `resumeActiveWalletAfterEnvelope`.
+    /// the envelope wallet. So does an open in flight (the open of a seed
+    /// Reset Sync Data), and the stop below then stops its wallet. The
+    /// wallet comes back through `resumeActiveWalletAfterEnvelope`.
     func suspendActiveWalletForEnvelope() async -> Bool {
         guard isUnlocked, !hardwareSessionRunning, case .idle = hardwareSessionState else { return false }
         await finishPendingRestart()
+        await finishOpensInFlight()
         guard isUnlocked, !hardwareSessionRunning, case .idle = hardwareSessionState else { return false }
         cancellables.removeAll()
         if let oldWallet = moneroWallet {

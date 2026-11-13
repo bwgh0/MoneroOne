@@ -1892,6 +1892,39 @@ final class SeedResetSyncTests: XCTestCase {
         XCTAssertEqual(manager.activeWallet?.syncResetCount, 1, "The reset holds: the next open scans again")
         XCTAssertEqual(manager.primaryAddress, "address-of-A")
     }
+
+    /// R-IF1: a payment-link check starts while the reset opens the wallet
+    /// again. The suspend waits for that open and stops its wallet, so the
+    /// reset's wallet never runs beside the envelope wallet (it would hold
+    /// the kit slot, and the link check would stall).
+    func testAPaymentLinkSuspendDuringAResetOpenStopsTheResetWallet() async throws {
+        let (manager, _, _) = try await managerUnlockedOnA(SpyWallet())
+        let events = EventLog()
+        let opening = Gate()
+        let openEnds = Gate()
+        let reset = SpyWallet()
+        reset.mainAddress = "address-of-A"
+        reset.log = { events.add("reset \($0)") }
+        manager.openWalletForTesting = { _ in
+            events.add("open")
+            opening.open()
+            await openEnds.wait()
+            return reset
+        }
+
+        manager.resetSyncData()
+        await opening.wait()
+        let suspending = Task { await manager.suspendActiveWalletForEnvelope() }
+        // The suspend runs while the reset's open is still in flight.
+        try await Task.sleep(nanoseconds: 200_000_000)
+        openEnds.open()
+        let suspended = await suspending.value
+        try await waitUntil { manager.moneroWallet != nil || events.items.contains("reset stopped") }
+
+        XCTAssertTrue(suspended)
+        XCTAssertNil(manager.moneroWallet, "no wallet of the reset runs beside the envelope wallet")
+        XCTAssertEqual(events.items, ["open", "reset stop", "reset stopped"])
+    }
 }
 
 // MARK: - A Trezor session checks which wallet the device holds (IH1)

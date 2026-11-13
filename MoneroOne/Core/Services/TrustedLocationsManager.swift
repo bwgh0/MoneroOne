@@ -113,6 +113,8 @@ struct TrustedLocationStore {
 
     var keychain: Keychain = .live
     var defaults: UserDefaults = .standard
+    /// False before the first unlock after a restart (`ProtectedData`).
+    var protectedDataAvailable: () -> Bool = { ProtectedData.shared.isAvailable }
 
     /// Moves a list that an earlier build left in the plist into the
     /// Keychain, then removes the plist copy. Safe to run at every launch,
@@ -142,6 +144,9 @@ struct TrustedLocationStore {
     /// The saved list. Runs the move first, so the first launch of 1.1.1
     /// reads the list it just moved.
     func load() -> Load {
+        // Before the first unlock the flag below reads as false, as on a
+        // fresh install. Delete nothing then, and load later.
+        guard protectedDataAvailable() else { return .unavailable }
         if defaults.data(forKey: Self.legacyDefaultsKey) != nil {
             if let moved = migrateFromUserDefaultsIfNeeded() { return .loaded(moved) }
             // The move must wait: use the plist copy for this run.

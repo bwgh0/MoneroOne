@@ -1,0 +1,109 @@
+import Foundation
+import Security
+import UIKit
+
+/// Tells whether the Keychain and UserDefaults can be read.
+///
+/// Before the first unlock after a restart they cannot: UserDefaults reads
+/// as empty and the Keychain refuses every item. iOS can start the app in
+/// that state (a region event, a background fetch, prewarming). Launch work
+/// that deletes or writes after an empty read must wait: `whenAvailable`.
+///
+/// The signal is a Keychain item of the same class as the wallet items
+/// (after first unlock). `UIApplication.isProtectedDataAvailable` is not
+/// used: it is also false each time the phone is locked later, when both
+/// stores still read.
+final class ProtectedData: @unchecked Sendable {
+    static let shared = ProtectedData()
+
+    private let keychainAnswers: () -> Bool
+    private let defaultsAnswer: () -> Bool
+    private let lock = NSLock()
+    private var available: Bool
+    private var waiting: [@MainActor (Bool) -> Void] = []
+    private var observers: [NSObjectProtocol] = []
+
+    /// `keychainAnswers`: the Keychain reads an after-first-unlock item.
+    /// `defaultsAnswer`: UserDefaults gives back a value that is saved.
+    /// Tests pass fakes and no notification center.
+    init(
+        keychainAnswers: @escaping () -> Bool = ProtectedData.keychainProbe,
+        defaultsAnswer: @escaping () -> Bool = { WalletStore.hasSavedList },
+        center: NotificationCenter? = .default
+    ) {
+        self.keychainAnswers = keychainAnswers
+        self.defaultsAnswer = defaultsAnswer
+        available = keychainAnswers()
+        guard !available, let center else { return }
+        // The first unlock, and the app on screen (the phone is unlocked
+        // then, whatever the first notification did).
+        let names = [
+            UIApplication.protectedDataDidBecomeAvailableNotification,
+            UIApplication.didBecomeActiveNotification,
+        ]
+        for name in names {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.recheck() }
+            })
+        }
+    }
+
+    /// False while the phone was not unlocked since its restart. A process
+    /// that started in that state stays false until `recheck` passes.
+    var isAvailable: Bool { lock.withLock { available } }
+
+    /// Runs `work` now when protected data is available. Else `work` runs
+    /// once, when the data is available; `late` is true then.
+    @MainActor
+    func whenAvailable(_ work: @escaping @MainActor (_ late: Bool) -> Void) {
+        let runNow = lock.withLock { () -> Bool in
+            if available { return true }
+            waiting.append(work)
+            return false
+        }
+        if runNow { work(false) }
+    }
+
+    /// Asks again, and runs the waiting work when the data is available.
+    ///
+    /// A process that started before the first unlock can keep an empty
+    /// UserDefaults after it. So here the Keychain answer is not enough: the
+    /// saved wallet list must read back too. With no saved list (no wallet
+    /// yet, or UserDefaults still empty) the work waits for the next launch.
+    @MainActor
+    func recheck() {
+        guard !isAvailable, keychainAnswers(), defaultsAnswer() else { return }
+        let work = lock.withLock { () -> [@MainActor (Bool) -> Void] in
+            available = true
+            defer { waiting = [] }
+            return waiting
+        }
+        for item in work { item(true) }
+    }
+
+    // MARK: - Keychain probe
+
+    private static let probeService = "one.monero.MoneroOne.protectedDataProbe"
+    private static let probeAccount = "probe"
+
+    /// True only when the Keychain reads the probe item, or stores it when
+    /// it is not there yet. Before the first unlock both calls fail
+    /// (errSecInteractionNotAllowed). The item holds one byte, no secret.
+    static func keychainProbe() -> Bool {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: probeService,
+            kSecAttrAccount as String: probeAccount,
+        ]
+        var read = base
+        read[kSecReturnData as String] = true
+        read[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(read as CFDictionary, &result)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        var add = base
+        add[kSecValueData as String] = Data([1])
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+}

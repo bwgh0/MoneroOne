@@ -1529,11 +1529,27 @@ class WalletManager: ObservableObject {
     init() {
         checkForExistingWallet()
         refreshWalletsNeedingRestore()
-        cleanOrphanedWalletCaches()
-        // After the sweep: re-key the wallet files that are left, in the
-        // background (`WalletFileRekeyPass`).
-        WalletFileRekeyPass.shared.start(first: activeWallet?.derivedWalletId)
+        // The sweep and the re-key pass wait while the phone was not
+        // unlocked since its restart: the wallet list then reads as empty
+        // and the Keychain is shut (`ProtectedData`). On a normal launch
+        // they run here, at once.
+        ProtectedData.shared.whenAvailable { [weak self] late in
+            guard let self else { return }
+            if late { self.reloadWalletListAfterFirstUnlock() }
+            self.cleanOrphanedWalletCaches()
+            // After the sweep: re-key the wallet files that are left, in the
+            // background (`WalletFileRekeyPass`).
+            WalletFileRekeyPass.shared.start(first: self.activeWallet?.derivedWalletId)
+        }
         observeTorRoute()
+    }
+
+    /// The process started before the first unlock after a restart, so the
+    /// wallet list read as empty. Reads it again now that it can be read.
+    private func reloadWalletListAfterFirstUnlock() {
+        guard wallets.isEmpty, !isUnlocked else { return }
+        checkForExistingWallet()
+        refreshWalletsNeedingRestore()
     }
 
     // MARK: - Tor route
@@ -1619,27 +1635,64 @@ class WalletManager: ObservableObject {
     }
 
     private func cleanOrphanedWalletCaches() {
-        let fileManager = FileManager.default
-        guard let appSupportURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
-        let moneroKitDir = appSupportURL.appendingPathComponent("MoneroKit")
-        guard fileManager.fileExists(atPath: moneroKitDir.path) else { return }
-
+        guard let appSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
         let knownIds: Set<String> = Set(wallets.flatMap { wallet -> [String] in
             [wallet.derivedWalletId, wallet.deviceWalletId].compactMap { $0 }
         })
         let allIdsKnown = wallets.allSatisfy { $0.derivedWalletId != nil || $0.deviceWalletId != nil }
+        let keychain = self.keychain
+        Self.sweepOrphanedWalletCaches(
+            in: appSupportURL.appendingPathComponent("MoneroKit"),
+            knownIds: knownIds,
+            allWalletIdsKnown: allIdsKnown,
+            allowed: Self.launchSweepAllowed(
+                protectedDataAvailable: ProtectedData.shared.isAvailable,
+                walletCount: wallets.count,
+                savedListIsEmpty: walletStore.savedListIsEmpty
+            ),
+            deletePassword: { keychain.deleteWalletFilePassword(cacheId: $0, folder: $1) }
+        )
+    }
 
-        guard let entries = try? fileManager.contentsOfDirectory(at: moneroKitDir, includingPropertiesForKeys: nil) else { return }
-        let doomed = Self.orphanedCacheDirNames(
+    /// May the launch sweep delete folders at all?
+    /// - Never while protected data is not available (the phone was not
+    ///   unlocked since its restart): the wallet list then reads as empty,
+    ///   and every folder would look like an orphan.
+    /// - With no wallet in the list, only when the saved list itself reads
+    ///   back as empty (the user removed the last wallet, or ran Remove
+    ///   All). A list that is not saved or does not read also loads as
+    ///   empty, and then the folders may belong to live wallets.
+    nonisolated static func launchSweepAllowed(protectedDataAvailable: Bool, walletCount: Int, savedListIsEmpty: Bool) -> Bool {
+        guard protectedDataAvailable else { return false }
+        return walletCount > 0 || savedListIsEmpty
+    }
+
+    /// The launch sweep on `moneroKitDir`. Deletes each orphan folder and
+    /// its wallet-file password, and returns the names. With `allowed`
+    /// false it touches nothing.
+    @discardableResult
+    nonisolated static func sweepOrphanedWalletCaches(
+        in moneroKitDir: URL,
+        knownIds: Set<String>,
+        allWalletIdsKnown: Bool,
+        allowed: Bool,
+        deletePassword: (_ cacheId: String, _ folder: URL) -> Void
+    ) -> [String] {
+        guard allowed else { return [] }
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: moneroKitDir.path),
+              let entries = try? fileManager.contentsOfDirectory(at: moneroKitDir, includingPropertiesForKeys: nil) else { return [] }
+        let doomed = orphanedCacheDirNames(
             entries: entries.map(\.lastPathComponent),
             knownIds: knownIds,
-            allWalletIdsKnown: allIdsKnown
+            allWalletIdsKnown: allWalletIdsKnown
         )
         for name in doomed {
             let dir = moneroKitDir.appendingPathComponent(name)
             try? fileManager.removeItem(at: dir)
-            keychain.deleteWalletFilePassword(cacheId: name, folder: dir)
+            deletePassword(name, dir)
         }
+        return doomed
     }
 
     /// Pure decision core of the launch-time cache sweep, extracted so unit
@@ -1665,8 +1718,9 @@ class WalletManager: ObservableObject {
     private func checkForExistingWallet() {
         var loaded = walletStore.loadWallets()
 
-        // Migration: single-wallet → multi-wallet
-        if loaded.isEmpty && keychain.hasSeed() {
+        // Migration: single-wallet → multi-wallet. Not while the Keychain
+        // and UserDefaults cannot be read (`ProtectedData`).
+        if loaded.isEmpty && ProtectedData.shared.isAvailable && keychain.hasSeed() {
             loaded = migrateFromSingleWallet()
         }
 

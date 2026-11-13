@@ -73,6 +73,7 @@
 		E2A1B7C4D9F0316A5B8C2E01 /* TrustedLocationStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A1B7C4D9F0316A5B8C2E02 /* TrustedLocationStoreTests.swift */; };
 		F5A6E1B2C3D4E5F60718293A /* FundSafetyGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5A6E1B2C3D4E5F60718293B /* FundSafetyGuardTests.swift */; };
 		A11F2C3D4E5F60718293A4B1 /* AuditFixesIF2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11F2C3D4E5F60718293A4B2 /* AuditFixesIF2Tests.swift */; };
+		A2D17E5700000000000000B2 /* AuditRound2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D17E5700000000000000F2 /* AuditRound2Tests.swift */; };
 		A11F2C3D4E5F60718293A4C1 /* AuditFixesIF3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11F2C3D4E5F60718293A4C2 /* AuditFixesIF3Tests.swift */; };
 		70AEC21FC1DFBF2D77A49E15 /* SyncSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21A52926BAFEF95AC6BB226 /* SyncSettingsView.swift */; };
 		7324C5B0F049E590C2DC176D /* WalletIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9698D5ECB87A0302392684C6 /* WalletIntegrationTests.swift */; };
@@ -174,6 +175,7 @@
 		0A1A50000000000000000B03 /* OpenAliasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1A50000000000000000F03 /* OpenAliasViews.swift */; };
 		0A1A50000000000000000B04 /* OpenAliasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1A50000000000000000F04 /* OpenAliasTests.swift */; };
 		70E0A00000000000000000B1 /* TorNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F1 /* TorNetwork.swift */; };
+		A2D17E5700000000000000B1 /* ProtectedData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D17E5700000000000000F1 /* ProtectedData.swift */; };
 		70E0A00000000000000000B2 /* TorNetworkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F2 /* TorNetworkTests.swift */; };
 		70E0A00000000000000000B3 /* BuiltInTor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F3 /* BuiltInTor.swift */; };
 		70E0A00000000000000000B4 /* BuiltInTorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70E0A00000000000000000F4 /* BuiltInTorTests.swift */; };
@@ -365,6 +367,7 @@
 		E2A1B7C4D9F0316A5B8C2E02 /* TrustedLocationStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustedLocationStoreTests.swift; sourceTree = "<group>"; };
 		F5A6E1B2C3D4E5F60718293B /* FundSafetyGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundSafetyGuardTests.swift; sourceTree = "<group>"; };
 		A11F2C3D4E5F60718293A4B2 /* AuditFixesIF2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditFixesIF2Tests.swift; sourceTree = "<group>"; };
+		A2D17E5700000000000000F2 /* AuditRound2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditRound2Tests.swift; sourceTree = "<group>"; };
 		A11F2C3D4E5F60718293A4C2 /* AuditFixesIF3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuditFixesIF3Tests.swift; sourceTree = "<group>"; };
 		73D8C8A112B161D2A874330F /* TransactionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransactionListView.swift; sourceTree = "<group>"; };
 		7821313ACB80A039D75B32D4 /* AnimatedMoneroLogo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedMoneroLogo.swift; sourceTree = "<group>"; };
@@ -442,6 +445,7 @@
 		0A1A50000000000000000F03 /* OpenAliasViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAliasViews.swift; sourceTree = "<group>"; };
 		0A1A50000000000000000F04 /* OpenAliasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAliasTests.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F1 /* TorNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorNetwork.swift; sourceTree = "<group>"; };
+		A2D17E5700000000000000F1 /* ProtectedData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedData.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F2 /* TorNetworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorNetworkTests.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F3 /* BuiltInTor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInTor.swift; sourceTree = "<group>"; };
 		70E0A00000000000000000F4 /* BuiltInTorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltInTorTests.swift; sourceTree = "<group>"; };
@@ -569,6 +573,7 @@
 				E2A1B7C4D9F0316A5B8C2E02 /* TrustedLocationStoreTests.swift */,
 				F5A6E1B2C3D4E5F60718293B /* FundSafetyGuardTests.swift */,
 				A11F2C3D4E5F60718293A4B2 /* AuditFixesIF2Tests.swift */,
+				A2D17E5700000000000000F2 /* AuditRound2Tests.swift */,
 				A11F2C3D4E5F60718293A4C2 /* AuditFixesIF3Tests.swift */,
 				09E290A77E7326FFF43ABAB1 /* PriceServiceTests.swift */,
 				9ED5463772B74881993C2E47 /* PriceHistoryTests.swift */,
@@ -801,6 +806,7 @@
 				0A1A50000000000000000F01 /* OpenAlias.swift */,
 				0A1A50000000000000000F02 /* OpenAliasResolver.swift */,
 				70E0A00000000000000000F1 /* TorNetwork.swift */,
+				A2D17E5700000000000000F1 /* ProtectedData.swift */,
 				70E0A00000000000000000F3 /* BuiltInTor.swift */,
 				A1B2C3D4E5F60003DEADBEEF /* DiagnosticLog.swift */,
 				C8E3A1A09E96D4C5D54FF186 /* PriceAlertNotificationManager.swift */,
@@ -1225,6 +1231,7 @@ D4CA1886455E66B7BC4DD4A0 /* AmountFormattingTests.swift in Sources */,
 				E2A1B7C4D9F0316A5B8C2E01 /* TrustedLocationStoreTests.swift in Sources */,
 				F5A6E1B2C3D4E5F60718293A /* FundSafetyGuardTests.swift in Sources */,
 				A11F2C3D4E5F60718293A4B1 /* AuditFixesIF2Tests.swift in Sources */,
+				A2D17E5700000000000000B2 /* AuditRound2Tests.swift in Sources */,
 				A11F2C3D4E5F60718293A4C1 /* AuditFixesIF3Tests.swift in Sources */,
 				F96859B54E738595BB0571EC /* PriceServiceTests.swift in Sources */,
 				761D4B62BC2444DDB2ED62F1 /* PriceHistoryTests.swift in Sources */,
@@ -1318,6 +1325,7 @@ BCEDC5F2AEF6B50AFDDF334D /* AddPriceAlertView.swift in Sources */,
 				0A1A50000000000000000B01 /* OpenAlias.swift in Sources */,
 				0A1A50000000000000000B02 /* OpenAliasResolver.swift in Sources */,
 				70E0A00000000000000000B1 /* TorNetwork.swift in Sources */,
+				A2D17E5700000000000000B1 /* ProtectedData.swift in Sources */,
 				70E0A00000000000000000B3 /* BuiltInTor.swift in Sources */,
 				5A0DBE7E00000000000000B1 /* WalletFileRekeyPass.swift in Sources */,
 				A1B2C3D4E5F60004DEADBEEF /* DiagnosticLog.swift in Sources */,

@@ -26,6 +26,27 @@ struct WalletStore {
         }
     }
 
+    /// True when a wallet list is saved, even an empty one. False on a new
+    /// install, and also before the first unlock after a restart, when
+    /// UserDefaults reads as empty (`ProtectedData`).
+    static var hasSavedList: Bool {
+        UserDefaults.standard.object(forKey: walletsKey) != nil
+    }
+
+    /// True when the saved list reads back and holds no wallet: the user
+    /// removed the last wallet, or ran Remove All. False when no list is
+    /// saved or it does not decode. `loadWallets()` gives `[]` in all of
+    /// these cases, so the launch sweep asks here before it takes an empty
+    /// list for a real one.
+    var savedListIsEmpty: Bool {
+        Self.isSavedEmptyList(UserDefaults.standard.data(forKey: Self.walletsKey))
+    }
+
+    static func isSavedEmptyList(_ data: Data?) -> Bool {
+        guard let data, let list = try? JSONDecoder().decode([WalletInfo].self, from: data) else { return false }
+        return list.isEmpty
+    }
+
     func addWallet(_ wallet: WalletInfo) {
         var wallets = loadWallets()
         wallets.append(wallet)

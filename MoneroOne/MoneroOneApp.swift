@@ -59,31 +59,37 @@ struct MoneroOneApp: App {
         }
         #endif
 
-        // What's New: at every launch, before onboarding can create a
-        // wallet. With no wallet list on disk (UserDefaults, deleted with the
-        // app, unlike the Keychain) the newest notes count as seen, so a
-        // fresh install, or an update before any wallet, shows no banner.
-        WhatsNewModel.shared.launchCheck(hadWalletFiles: !WalletStore().loadWallets().isEmpty)
+        // The launch checks and moves below read UserDefaults and the
+        // Keychain, and write what they find. Before the first unlock after
+        // a restart both read as empty, so they wait until the stores can be
+        // read (`ProtectedData`). On a normal launch they run here, at once.
+        ProtectedData.shared.whenAvailable { _ in
+            // What's New: at every launch, before onboarding can create a
+            // wallet. With no wallet list on disk (UserDefaults, deleted with the
+            // app, unlike the Keychain) the newest notes count as seen, so a
+            // fresh install, or an update before any wallet, shows no banner.
+            WhatsNewModel.shared.launchCheck(hadWalletFiles: !WalletStore().loadWallets().isEmpty)
 
-        // Migrate keychain items (fast no-op after first run — uses UserDefaults flags)
-        KeychainStorage().migrateKeychainAccessibilityIfNeeded()
-        KeychainStorage().migrateRateLimitIfNeeded()
-        // Confirm Sends moves from UserDefaults into the Keychain, once.
-        KeychainStorage().migrateConfirmSendsIfNeeded()
+            // Migrate keychain items (fast no-op after first run — uses UserDefaults flags)
+            KeychainStorage().migrateKeychainAccessibilityIfNeeded()
+            KeychainStorage().migrateRateLimitIfNeeded()
+            // Confirm Sends moves from UserDefaults into the Keychain, once.
+            KeychainStorage().migrateConfirmSendsIfNeeded()
 
-        // Move node logins out of plain-text UserDefaults into the Keychain,
-        // before any wallet starts. Quick no-ops once nothing is left to move.
-        NodeCredentialStore.migrateFromUserDefaultsIfNeeded()
-        NodeManager.migrateCustomNodeLogins()
-        // The same for the Trusted Locations list (place names and
-        // coordinates).
-        TrustedLocationStore().migrateFromUserDefaultsIfNeeded()
+            // Move node logins out of plain-text UserDefaults into the Keychain,
+            // before any wallet starts. Quick no-ops once nothing is left to move.
+            NodeCredentialStore.migrateFromUserDefaultsIfNeeded()
+            NodeManager.migrateCustomNodeLogins()
+            // The same for the Trusted Locations list (place names and
+            // coordinates).
+            TrustedLocationStore().migrateFromUserDefaultsIfNeeded()
 
-        // A saved Tor proxy from before built-in Tor turns the Tor switch on.
-        // Then built-in tor starts when the switch is on. Until tor is
-        // ready, no connection is made.
-        TorNetwork.migrateLegacySetting()
-        BuiltInTor.shared.sync()
+            // A saved Tor proxy from before built-in Tor turns the Tor switch on.
+            // Then built-in tor starts when the switch is on. Until tor is
+            // ready, no connection is made.
+            TorNetwork.migrateLegacySetting()
+            BuiltInTor.shared.sync()
+        }
 
         // Register background task for price checking
         BGTaskScheduler.shared.register(

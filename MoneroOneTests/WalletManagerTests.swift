@@ -1250,6 +1250,10 @@ final class ViewOnlyRestoreTests: XCTestCase {
         XCTAssertFalse(send.isIncoming, "The send read Received with the change amount")
         XCTAssertEqual(send.amount, 3)
 
+        // Shown values with no live wallet come with the stored address (a
+        // switch shows both). With a blank address, the cache keeps the
+        // stored values (R-IE4).
+        manager.primaryAddress = address
         manager.lock()
         XCTAssertEqual(WalletManager().wallets.first { $0.id == id }?.cachedBalance, left, "The wallet list counted the spent coins")
     }

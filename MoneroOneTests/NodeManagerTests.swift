@@ -2288,6 +2288,42 @@ final class TrezorSessionWalletCheckTests: XCTestCase {
         XCTAssertEqual(manager.lastHardwareSessionOutcome, .failed(message: syncTimedOutText, mayHaveSent: false))
     }
 
+    /// R-IE6: a long scan runs out of time while its height still rises.
+    /// The heal would delete the FULL file (and the tx keys in it) and scan
+    /// again from the restore height, so a long scan could never end. The
+    /// file stays with its progress, and the next session goes on from it.
+    func testASlowScanThatRunsOutOfTimeKeepsTheFullFile() async throws {
+        try makeFullFolder()
+        let (manager, viewAgain) = await managerRunning()
+        manager.fullSyncTimeoutForTesting = 2
+        let events = EventLog()
+        var opens = 0
+        manager.openFullWalletForTesting = { [self] _ in
+            opens += 1
+            let wallet = slowFullWallet(events: events, daemonHeight: 3_669_455, walletHeight: 3_400_000, nodeAnswered: true)
+            wallet.syncState = .syncing(progress: 0.1, remaining: 269_455)
+            // The scan moves while the session waits.
+            wallet.log = { [weak wallet] step in
+                events.add(step)
+                guard step == "startSync" else { return }
+                Task { @MainActor in
+                    for _ in 0..<3 {
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        wallet?.walletHeight += 2_000
+                    }
+                }
+            }
+            return wallet
+        }
+
+        await manager.runHardwareSyncSession()
+
+        XCTAssertEqual(opens, 1, "no heal: the scan moved until the time ran out")
+        XCTAssertTrue(fullFolderExists, "the FULL file keeps its progress and the tx keys")
+        XCTAssertEqual(manager.lastHardwareSessionOutcome, .failed(message: syncTimedOutText, mayHaveSent: false))
+        XCTAssertTrue(manager.moneroWallet === viewAgain)
+    }
+
     /// Cancel closes the sheet while the session still winds down. The user
     /// then switches to another wallet. The end of the session opens no view
     /// wallet of the Trezor under that wallet (IK8-T).

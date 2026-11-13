@@ -861,10 +861,18 @@ class WalletManager: ObservableObject {
                     return
                 }
 
-                let mayHeal = Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder, reachedNode: reachedNode)
+                // A scan that still moved when the wait's own time ran out
+                // says nothing against the file, and its progress is on
+                // disk: the next session goes on from it. A stall and the
+                // error throw (code -10) still heal.
+                let waitError = error as NSError
+                let slowScan = waitError.domain == "HardwareSession" && waitError.code == -11
+                    && (waitError.userInfo[Self.fullScanMovedKey] as? Bool ?? false)
+                let mayHeal = !slowScan && Self.healAllowed(after: deviceCheck, sessionMadeFolder: sessionMadeFullFolder, reachedNode: reachedNode)
                 if !mayHeal {
                     var why = "the node never answered"
                     if case .openFailed = deviceCheck { why = "the open failed at the device" }
+                    if slowScan { why = "the scan moved until the time ran out" }
                     TrezorLog.log("[Session] no heal: %@, the FULL file stays", why)
                 }
                 if !healedFullCache, mayHeal {
@@ -1091,10 +1099,14 @@ class WalletManager: ObservableObject {
         let errorGrace: TimeInterval = 45.0
         var errorSince: Date?
         var heightAtError: UInt64 = 0
+        // The first wallet height of this wait. When the time runs out, a
+        // height above it tells a slow scan from a stall.
+        var firstHeight: UInt64 = 0
 
         while Date() < deadline {
             if hardwareSessionCancelled { throw CancellationError() }
             let walletH = wallet.walletHeight
+            if firstHeight == 0 { firstHeight = walletH }
             let daemonH = wallet.daemonHeight
             let elapsed = Date().timeIntervalSince(startedAt)
 
@@ -1138,8 +1150,16 @@ class WalletManager: ObservableObject {
             }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
-        throw NSError(domain: "HardwareSession", code: -11, userInfo: [NSLocalizedDescriptionKey: String(localized: "Timed out waiting for device wallet to sync.")])
+        let scanMoved = firstHeight > 0 && wallet.walletHeight > firstHeight
+        throw NSError(domain: "HardwareSession", code: -11, userInfo: [
+            NSLocalizedDescriptionKey: String(localized: "Timed out waiting for device wallet to sync."),
+            Self.fullScanMovedKey: scanMoved,
+        ])
     }
+
+    /// In the wait's timeout error (code -11): true when the wallet height
+    /// rose during the wait.
+    private static let fullScanMovedKey = "fullScanMoved"
 
     private func bindFullWalletSyncProgress(_ wallet: MoneroWallet) {
         wallet.$syncState

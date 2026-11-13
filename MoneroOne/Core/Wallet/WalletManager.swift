@@ -1111,14 +1111,15 @@ class WalletManager: ObservableObject {
         let errorGrace: TimeInterval = 45.0
         var errorSince: Date?
         var heightAtError: UInt64 = 0
-        // The first wallet height of this wait. When the time runs out, a
-        // height above it tells a slow scan from a stall.
+        // The first wallet height of this wait after the node answered (so
+        // never the height an earlier session stored). When the time runs
+        // out, a height above it tells a slow scan from a stall.
         var firstHeight: UInt64 = 0
 
         while Date() < deadline {
             if hardwareSessionCancelled { throw CancellationError() }
             let walletH = wallet.walletHeight
-            if firstHeight == 0 { firstHeight = walletH }
+            if firstHeight == 0, wallet.nodeAnswered { firstHeight = walletH }
             let daemonH = wallet.daemonHeight
             let elapsed = Date().timeIntervalSince(startedAt)
 

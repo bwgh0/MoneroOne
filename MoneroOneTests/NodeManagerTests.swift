@@ -1017,6 +1017,10 @@ private final class SpyWallet: MoneroWallet {
     override func getPolyseed() -> [String]? { polyseedWords }
     var viewKey: String?
     override var secretViewKey: String? { viewKey }
+
+    /// The proxy this wallet opened with. Nil, as with no kit.
+    var routeText: String?
+    override var proxyText: String? { routeText }
 }
 
 /// The order of the steps a test watches.
@@ -3119,6 +3123,176 @@ final class SwitchHistoryTests: XCTestCase {
         XCTAssertFalse(EnvelopeRuntime.destinationIsCurrent(heldFor: open, activeWalletId: nil))
         XCTAssertFalse(EnvelopeRuntime.destinationIsCurrent(heldFor: nil, activeWalletId: open))
         XCTAssertTrue(EnvelopeRuntime.destinationIsCurrent(heldFor: nil, activeWalletId: nil), "No wallet list: nothing to switch")
+    }
+
+    // MARK: Payment links and the Tor route
+
+    private let linkAddress = "44brnfse17hd22wHkBmwXh7wBsXwGKV3y4FXgGCPkipADWbjEv4eQMpY3G7gYg7s1H6aAWdbTXJjR1yvUuHbk3uqLyd5rSw"
+    private let torProxy = "127.0.0.1:9150"
+
+    /// Sets the Tor route, and puts the old one back after the test. Nil
+    /// is Tor off. `notReadyProxyText` is Tor on with tor not ready. A
+    /// `host:port` is Tor on with tor ready there.
+    private func setTorRoute(_ text: String?) {
+        let key = TorNetwork.enabledKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        let savedLive = TorNetwork.liveProxy
+        addTeardownBlock {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            TorNetwork.setLiveProxy(savedLive)
+        }
+        UserDefaults.standard.set(text != nil, forKey: key)
+        TorNetwork.setLiveProxy(text.flatMap { TorNetwork.parseProxy($0) })
+    }
+
+    /// The wallets the link runtime opened, first one first.
+    @MainActor
+    private final class OpenedWallets {
+        var all: [SpyWallet] = []
+        var torIsReady = true
+    }
+
+    /// The link runtime with a lease on the wallet "From". Its envelope
+    /// wallets have no wallet2 behind them: each one keeps the Tor route of
+    /// its open, as a real wallet does, and one opened while tor is not
+    /// ready reports the kit's timeout. No tor starts.
+    private func linkRuntime() async throws -> (EnvelopeRuntime, OpenedWallets) {
+        let (manager, _, _) = managerForLinkLeases()
+        let runtime = EnvelopeRuntime.shared
+        let opened = OpenedWallets()
+        let address = linkAddress
+        runtime.torReadyForTesting = { opened.torIsReady }
+        runtime.openEnvelopeForTesting = { _ in
+            let wallet = SpyWallet()
+            wallet.routeText = TorNetwork.proxyText()
+            wallet.mainAddress = address
+            wallet.daemonHeight = 3_000_100
+            wallet.unlockedBalance = 1
+            wallet.syncState = wallet.routeText == TorNetwork.notReadyProxyText ? .error("Connection timed out") : .synced
+            opened.all.append(wallet)
+            return wallet
+        }
+        addTeardownBlock { @MainActor in
+            await runtime.closeEnvelope()
+            runtime.openEnvelopeForTesting = nil
+            runtime.torReadyForTesting = nil
+        }
+        try await runtime.acquire(manager)
+        return (runtime, opened)
+    }
+
+    private var testLink: EnvelopeLink {
+        EnvelopeLink(words: ["abandon", "ability", "able", "about"], restoreHeight: 3_000_000, amount: 0, expiry: 0,
+                     id: "00000000000000d3")
+    }
+
+    func testAWalletKeepsAnOldRouteOnlyWhenItsProxyDiffers() {
+        let notReady = TorNetwork.notReadyProxyText
+        XCTAssertFalse(EnvelopeRuntime.keepsOldRoute(used: nil, now: ""), "No wallet is open")
+        XCTAssertFalse(EnvelopeRuntime.keepsOldRoute(used: nil, now: torProxy))
+        XCTAssertFalse(EnvelopeRuntime.keepsOldRoute(used: "", now: ""))
+        XCTAssertFalse(EnvelopeRuntime.keepsOldRoute(used: torProxy, now: torProxy))
+        XCTAssertTrue(EnvelopeRuntime.keepsOldRoute(used: notReady, now: torProxy), "Opened before tor was ready")
+        XCTAssertTrue(EnvelopeRuntime.keepsOldRoute(used: "", now: torProxy), "Use Tor went on")
+        XCTAssertTrue(EnvelopeRuntime.keepsOldRoute(used: "", now: notReady))
+        XCTAssertTrue(EnvelopeRuntime.keepsOldRoute(used: torProxy, now: ""), "Use Tor went off")
+        XCTAssertTrue(EnvelopeRuntime.keepsOldRoute(used: torProxy, now: notReady), "tor stopped")
+    }
+
+    /// Use Tor is on and a claim link opens while tor still starts. The
+    /// check opens no wallet on the route that connects nowhere, and Retry
+    /// passes once tor is ready.
+    func testALinkCheckBeforeTorIsReadyOpensNoWalletAndRetryPasses() async throws {
+        setTorRoute(TorNetwork.notReadyProxyText)
+        let (runtime, opened) = try await linkRuntime()
+        opened.torIsReady = false
+
+        do {
+            _ = try await runtime.check(link: testLink, address: linkAddress)
+            XCTFail("The check passed with no route")
+        } catch {
+            XCTAssertEqual(error as? EnvelopeRuntime.RuntimeError, .nodeUnreachable(""))
+        }
+        XCTAssertTrue(opened.all.isEmpty, "No wallet opens while tor is not ready")
+        XCTAssertNil(runtime.openEnvelopeId)
+
+        // tor is ready, and the user taps Retry.
+        setTorRoute(torProxy)
+        opened.torIsReady = true
+        _ = try await runtime.check(link: testLink, address: linkAddress)
+        XCTAssertEqual(opened.all.map(\.routeText), [TorNetwork.proxyText()])
+        XCTAssertEqual(TorNetwork.proxyText(), torProxy)
+
+        runtime.release()
+        await runtime.waitForActiveWallet()
+    }
+
+    /// A link's wallet that opened on another route than the route of now
+    /// sends nothing and signs nothing. The next check opens it again on
+    /// the route of now, and a check on the same route keeps it.
+    func testALinkWalletOnAnOldRouteOpensAgain() async throws {
+        setTorRoute(nil)
+        let (runtime, opened) = try await linkRuntime()
+        _ = try await runtime.check(link: testLink, address: linkAddress)
+        XCTAssertEqual(opened.all.map(\.routeText), [""])
+        let first = try XCTUnwrap(opened.all.first)
+        let events = EventLog()
+        first.log = { events.add($0) }
+
+        // Use Tor goes on, and tor is ready.
+        setTorRoute(torProxy)
+        let polled = try await runtime.poll(envelopeId: testLink.id)
+        XCTAssertNil(polled, "No look for blocks on the route from before")
+        do {
+            _ = try await runtime.sweep(envelopeId: testLink.id, envelopeAddress: linkAddress, to: fromAddress) { _ in
+                XCTFail("A claim was signed on the route from before")
+            }
+            XCTFail("A claim went out on the route from before")
+        } catch {
+            XCTAssertEqual(error as? EnvelopeRuntime.RuntimeError, .walletBusy)
+        }
+        XCTAssertEqual(events.items, [], "The wallet from before connects no more")
+
+        _ = try await runtime.check(link: testLink, address: linkAddress)
+        XCTAssertEqual(opened.all.map(\.routeText), ["", torProxy])
+        XCTAssertEqual(events.items, ["stop", "stopped"], "The wallet from before closed")
+
+        _ = try await runtime.check(link: testLink, address: linkAddress)
+        XCTAssertEqual(opened.all.count, 2, "The same route keeps the open wallet")
+
+        runtime.release()
+        await runtime.waitForActiveWallet()
+    }
+
+    /// The active wallet restarts (tor became ready) and a link screen
+    /// takes the wallet meanwhile. The restart ends first, so its wallet
+    /// never runs beside the link's wallet.
+    func testALinkLeaseEndsAWalletRestartInFlight() async throws {
+        let running = SpyWallet()
+        let (manager, _) = try await managerRunning(running)
+        let fromId = try XCTUnwrap(manager.activeWallet?.id)
+        let events = EventLog()
+        let late = SpyWallet()
+        late.log = { events.add("late \($0)") }
+        manager.openRestartedWalletForTesting = { _ in
+            events.add("open")
+            try? await Task.sleep(for: .milliseconds(300))
+            return late
+        }
+        XCTAssertTrue(manager.restartActiveWallet(with: .viewKeys(walletId: fromId, pin: pin)))
+        for _ in 0..<1000 where !events.items.contains("open") { await Task.yield() }
+        XCTAssertEqual(events.items, ["open"], "The restart opens its wallet")
+
+        let suspended = await manager.suspendActiveWalletForEnvelope()
+
+        XCTAssertTrue(suspended)
+        XCTAssertEqual(events.items, ["open", "late stop", "late stopped"], "The restart ended before the link's wallet opens")
+        await manager.restartTask?.value
+        XCTAssertNil(manager.moneroWallet, "No wallet runs beside the link's wallet")
     }
 
     func testASwitchShowsOnlyTheNextWalletsRows() async throws {

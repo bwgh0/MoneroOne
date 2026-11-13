@@ -103,6 +103,13 @@ final class EnvelopeRuntime: ObservableObject {
     /// it back yet.
     var holdsActiveWallet: Bool { mainSuspended }
 
+    #if DEBUG
+    /// Tests open a wallet with no wallet2 behind it.
+    var openEnvelopeForTesting: (@MainActor (EnvelopeLink) async throws -> MoneroWallet)?
+    /// Tests answer for built-in tor, so no tor starts.
+    var torReadyForTesting: (@MainActor () async -> Bool)?
+    #endif
+
     private init() {
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in self?.pauseForBackground() }
@@ -305,7 +312,14 @@ final class EnvelopeRuntime: ObservableObject {
             guard let walletManager, mainSuspended, !hardwareSessionHolds, !sendHolds else { throw RuntimeError.walletBusy }
             let name = Self.logName(number)
             let floor = EnvelopeStatusRules.scanFloor(restoreHeight: link.restoreHeight, fundingHeight: fundingHeight)
-            if openEnvelopeId != link.id {
+            // A wallet opened on another Tor route (before tor was ready,
+            // or before the Tor switch changed) can never connect on the
+            // route of now: Retry must open it again.
+            let oldRoute = Self.keepsOldRoute(used: envelope?.proxyText, now: TorNetwork.proxyText())
+            if openEnvelopeId != link.id || oldRoute {
+                if openEnvelopeId == link.id {
+                    DiagnosticLog.shared.log("Envelope reopen: \(name), the Tor route changed")
+                }
                 try await openEnvelope(link, floor: floor, name: name, networkType: walletManager.networkType)
             } else {
                 envelope?.startSync()
@@ -358,8 +372,16 @@ final class EnvelopeRuntime: ObservableObject {
     /// (wallet2 saves a new wallet at once; the app was then killed) make
     /// wallet2 open a "new" wallet, move its start to the chain tip and
     /// skip every block below it, the funding among them, for good.
+    ///
+    /// With Use Tor on it waits for tor first: the wallet reads the route
+    /// once, as it opens, and one opened before tor is ready connects
+    /// nowhere for its whole life.
     private func openEnvelope(_ link: EnvelopeLink, floor: UInt64, name: String, networkType: MoneroKit.NetworkType) async throws {
         await closeEnvelopeNow()
+        guard try await waitForTor() else {
+            DiagnosticLog.shared.log("Envelope: \(name) not opened, tor is not ready")
+            throw RuntimeError.nodeUnreachable("")
+        }
         var start = floor
         if let dir = Self.directory(for: link.id), FileManager.default.fileExists(atPath: dir.path) {
             let savedStart = Self.savedScanStart(in: dir)
@@ -370,20 +392,68 @@ final class EnvelopeRuntime: ObservableObject {
                 Self.removeFiles(id: link.id)
             }
         }
-        let wallet = MoneroWallet()
         syncProgress = 0
         Self.excludeEnvelopesFromBackup()
-        try await wallet.create(
-            seed: link.words,
-            restoreHeight: start,
-            networkType: networkType,
-            cacheIdOverride: Self.cacheId(for: link.id)
-        )
+        #if DEBUG
+        let openForTesting = openEnvelopeForTesting
+        #else
+        let openForTesting: (@MainActor (EnvelopeLink) async throws -> MoneroWallet)? = nil
+        #endif
+        let wallet: MoneroWallet
+        if let openForTesting {
+            wallet = try await openForTesting(link)
+        } else {
+            wallet = MoneroWallet()
+            try await wallet.create(
+                seed: link.words,
+                restoreHeight: start,
+                networkType: networkType,
+                cacheIdOverride: Self.cacheId(for: link.id)
+            )
+        }
         envelope = wallet
         openEnvelopeId = link.id
         openScanFrom = start
         openScanRefreshedAt = nil
         openName = name
+    }
+
+    /// The longest wait for tor before a link's wallet opens, in seconds.
+    private static let torWaitSeconds = 20
+
+    /// With Use Tor on, starts tor when needed and waits until it is ready.
+    /// True when a wallet can open now: Tor is off, or tor is ready. False
+    /// when tor is not ready in time. It asks in steps of one second, so a
+    /// lock, Send or a Trezor session never waits long for the runtime (as
+    /// in `waitUntilSynced`).
+    private func waitForTor() async throws -> Bool {
+        let started = generation
+        let clock = ContinuousClock()
+        for _ in 0..<Self.torWaitSeconds {
+            try Task.checkCancellation()
+            if generation != started || hardwareSessionHolds || sendHolds { throw CancellationError() }
+            let asked = clock.now
+            if await torReady(within: .seconds(1)) { return true }
+            // "No" at once: tor cannot start. Asking again changes nothing.
+            if clock.now - asked < .milliseconds(500) { return false }
+        }
+        return false
+    }
+
+    private func torReady(within timeout: Duration) async -> Bool {
+        #if DEBUG
+        if let torReadyForTesting { return await torReadyForTesting() }
+        #endif
+        return await BuiltInTor.shared.waitUntilReady(timeout: timeout)
+    }
+
+    /// True when an open wallet connects with another proxy than the Tor
+    /// route gives now. A wallet reads the route once, as it opens, so it
+    /// must close and open again to use the route of now. `used` is nil
+    /// when no wallet is open.
+    nonisolated static func keepsOldRoute(used: String?, now: String) -> Bool {
+        guard let used else { return false }
+        return used != now
     }
 
     private static func verifyAddress(of wallet: MoneroWallet, is address: String) throws {
@@ -403,6 +473,9 @@ final class EnvelopeRuntime: ObservableObject {
     func poll(envelopeId: String, estimateSweepFee: Bool = false) async throws -> EnvelopeObservation? {
         try await serial { [self] in
             guard openEnvelopeId == envelopeId, let wallet = envelope else { return nil }
+            // Nothing goes over the route from before; the next check
+            // opens the wallet again.
+            guard !Self.keepsOldRoute(used: wallet.proxyText, now: TorNetwork.proxyText()) else { return nil }
             wallet.startSync()
             try await Task.sleep(for: .seconds(2))
             try await waitUntilSynced(wallet)
@@ -436,6 +509,9 @@ final class EnvelopeRuntime: ObservableObject {
                beforeBroadcast: @escaping @MainActor (SweepAttempt) throws -> Void) async throws -> SweepAttempt {
         try await serial { [self] in
             guard openEnvelopeId == envelopeId, let wallet = envelope else { throw RuntimeError.walletBusy }
+            // No claim is signed or sent over the route from before. Retry
+            // opens the wallet again on the route of now.
+            guard !Self.keepsOldRoute(used: wallet.proxyText, now: TorNetwork.proxyText()) else { throw RuntimeError.walletBusy }
             try Self.verifyAddress(of: wallet, is: envelopeAddress)
             guard wallet.unlockedBalance > 0 else { throw RuntimeError.nothingToSweep }
             let height = wallet.daemonHeight

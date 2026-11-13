@@ -2594,7 +2594,14 @@ class WalletManager: ObservableObject {
     /// suspend it keeps the published balance and address, so the dashboard
     /// and the widget keep their last values meanwhile. `isUnlocked` stays
     /// true. Returns false when a hardware session holds the wallet.
+    ///
+    /// A restart in flight (a node or Tor route change) ends first: during
+    /// it `moneroWallet` is nil, and its wallet would open later, beside
+    /// the envelope wallet. The wallet comes back through
+    /// `resumeActiveWalletAfterEnvelope`.
     func suspendActiveWalletForEnvelope() async -> Bool {
+        guard isUnlocked, !hardwareSessionRunning, case .idle = hardwareSessionState else { return false }
+        await finishPendingRestart()
         guard isUnlocked, !hardwareSessionRunning, case .idle = hardwareSessionState else { return false }
         cancellables.removeAll()
         if let oldWallet = moneroWallet {

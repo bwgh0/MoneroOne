@@ -3358,6 +3358,59 @@ final class SwitchHistoryTests: XCTestCase {
         XCTAssertNil(manager.moneroWallet, "No wallet runs beside the link's wallet")
     }
 
+    /// Needs Restore compares a phrase in another format by its address,
+    /// read from a throwaway wallet2. The active wallet restarts meanwhile
+    /// (tor became ready). The check waits for the restart: its wallet
+    /// stops for the check and starts again after it, like a running
+    /// wallet. Before, the restart's wallet opened beside the throwaway
+    /// wallet.
+    func testTheAddressCheckOfAPhraseWaitsForAWalletRestartInFlight() async throws {
+        // "Active" has its seed in the Keychain. "Lost" has no keys and
+        // kept its address: only the address can prove a phrase is its own.
+        let active = wallet(.seed(.polyseed), name: "Active")
+        keychainWalletIds.append(active.id)
+        try keychain.saveSeed("active seed words", pin: pin, walletId: active.id)
+        var lost = wallet(.seed(.polyseed), name: "Lost")
+        lost.cachedPrimaryAddress = targetAddress
+
+        let manager = WalletManager()
+        manager.wallets = [active, lost]
+        manager.activeWallet = active
+        manager.isUnlocked = true
+        manager.setCurrentPinForTesting(pin)
+        manager.refreshWalletsNeedingRestore()
+        XCTAssertEqual(manager.walletsNeedingRestore, [lost.id])
+
+        let events = EventLog()
+        let late = SpyWallet()
+        late.log = { events.add("late \($0)") }
+        manager.openRestartedWalletForTesting = { _ in
+            events.add("open")
+            try? await Task.sleep(for: .milliseconds(300))
+            return late
+        }
+        let again = SpyWallet()
+        manager.openWalletForTesting = { _ in
+            events.add("open again")
+            return again
+        }
+        XCTAssertTrue(manager.restartActiveWallet(with: .seed(["active", "seed", "words"])))
+        for _ in 0..<1000 where !events.items.contains("open") { await Task.yield() }
+        XCTAssertEqual(events.items, ["open"], "The restart opens its wallet")
+
+        do {
+            _ = try await manager.matchWalletNeedingRestore(mnemonic: manager.generatePolyseed())
+            XCTFail("The phrase is no wallet's")
+        } catch WalletError.phraseMatchesNoWallet {}
+
+        XCTAssertEqual(events.items, ["open", "late stop", "late stopped", "open again"],
+                       "The restart's wallet stopped before the throwaway wallet opened")
+        await manager.restartTask?.value
+        XCTAssertTrue(manager.moneroWallet === again, "The wallet runs again after the check")
+        XCTAssertEqual(manager.activeWallet?.id, active.id)
+        manager.lock()
+    }
+
     func testASwitchShowsOnlyTheNextWalletsRows() async throws {
         let running = SpyWallet()
         running.transactions = [row("from-1")]

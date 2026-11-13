@@ -2457,6 +2457,15 @@ class WalletManager: ObservableObject {
     /// wallet2. wallet2 runs one wallet at a time, so a running wallet stops
     /// for the check and starts again after it.
     private func primaryAddress(of mnemonic: [String]) async throws -> String {
+        // A restart in flight (a node or Tor route change) ends first, with
+        // no cancel: during it `moneroWallet` is nil, and its wallet would
+        // open beside the throwaway wallet. Its wallet then stops and
+        // starts again here like any running wallet.
+        var waited: Task<Void, Never>?
+        while let restart = restartTask, restart != waited {
+            waited = restart
+            await restart.value
+        }
         let wasRunning = moneroWallet != nil
         if wasRunning {
             await suspendActiveWalletForPairing()

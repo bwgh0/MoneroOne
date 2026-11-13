@@ -74,19 +74,38 @@ enum TorNetwork {
         route(for: proxyText(enabled: enabled, live: live))
     }
 
+    /// The proxy text for the saved Tor switch. `readable` is false while
+    /// the saved switch cannot be read: before the first unlock after a
+    /// restart UserDefaults reads as empty, so the switch reads "off". That
+    /// is not the user's Tor off. The text is then `notReadyProxyText`, and
+    /// nothing connects until the switch can be read. A switch that reads
+    /// "on" was read.
+    static func proxyText(enabled: Bool, readable: Bool, live: Proxy?) -> String {
+        guard enabled || readable else { return notReadyProxyText }
+        return proxyText(enabled: enabled, live: live)
+    }
+
+    /// The route for the saved Tor switch and tor's SOCKS proxy.
+    static func route(enabled: Bool, readable: Bool, live: Proxy?) -> Route {
+        route(for: proxyText(enabled: enabled, readable: readable, live: live))
+    }
+
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: enabledKey)
     }
 
     /// The proxy text every connection uses now. wallet2 gets this text.
-    static func proxyText(_ defaults: UserDefaults = .standard) -> String {
-        proxyText(enabled: isEnabled(defaults), live: liveProxy)
+    /// `readable`: UserDefaults can be read (`ProtectedData`).
+    static func proxyText(_ defaults: UserDefaults = .standard,
+                          readable: Bool = ProtectedData.shared.isAvailable) -> String {
+        proxyText(enabled: isEnabled(defaults), readable: readable, live: liveProxy)
     }
 
-    /// The route for the Tor switch now. UserDefaults loads at once, so a
-    /// request never starts before the switch is known.
-    static func currentRoute(_ defaults: UserDefaults = .standard) -> Route {
-        route(for: proxyText(defaults))
+    /// The route for the Tor switch now. While the switch cannot be read,
+    /// the route is blocked, never direct.
+    static func currentRoute(_ defaults: UserDefaults = .standard,
+                             readable: Bool = ProtectedData.shared.isAvailable) -> Route {
+        route(for: proxyText(defaults, readable: readable))
     }
 
     /// Moves the Tor setting from before built-in Tor: a saved proxy (Tor

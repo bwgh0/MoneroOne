@@ -303,6 +303,10 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
     /// the background). `inBackground` overrides the app state check, which
     /// can still read "inactive" while the scene goes to the background.
     private func performSync(reason: String, inBackground: Bool? = nil) {
+        // A region event can start the app before the first unlock after a
+        // restart. UserDefaults reads as empty then, so the Tor switch is
+        // not known: no run.
+        guard ProtectedData.shared.isAvailable else { return }
         let inBackground = inBackground ?? isInBackground
         guard let wallet = walletManager, wallet.isUnlocked else {
             if inBackground {

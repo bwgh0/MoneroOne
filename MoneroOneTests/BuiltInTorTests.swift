@@ -38,8 +38,12 @@ final class BuiltInTorTests: XCTestCase {
     private static let suite = "BuiltInTorTests"
     private var defaults: UserDefaults!
     private var engines: [FakeTorEngine] = []
+    /// False: the phone was not unlocked since its restart, so the saved
+    /// switch cannot be read.
+    private var switchReadable = true
 
     override func setUp() async throws {
+        switchReadable = true
         defaults = try XCTUnwrap(UserDefaults(suiteName: Self.suite))
         defaults.removePersistentDomain(forName: Self.suite)
         engines = []
@@ -60,11 +64,11 @@ final class BuiltInTorTests: XCTestCase {
     }
 
     private func makeTor(failAfter: Duration = .seconds(90)) -> BuiltInTor {
-        BuiltInTor(defaults: defaults, failAfter: failAfter, arguments: { ["tor"] }) { [unowned self] in
+        BuiltInTor(defaults: defaults, failAfter: failAfter, arguments: { ["tor"] }, makeEngine: { [unowned self] in
             let engine = FakeTorEngine()
             engines.append(engine)
             return engine
-        }
+        }, switchReadable: { [unowned self] in switchReadable })
     }
 
     /// Runs the main-queue work queued before this call: the engine events.
@@ -319,6 +323,53 @@ final class BuiltInTorTests: XCTestCase {
         let ready = await tor.waitUntilReady(timeout: .milliseconds(50))
         XCTAssertFalse(ready, "The run is skipped, never sent direct")
         XCTAssertEqual(route, .blocked)
+    }
+
+    /// DI5. Before the first unlock after a restart UserDefaults reads as
+    /// empty, so the switch reads "off". Background work must not take
+    /// that for Tor off and go direct: it skips its run.
+    func testWaitUntilReadySkipsWhileTheSwitchCannotBeRead() async {
+        switchReadable = false
+        let tor = makeTor()
+        let ready = await tor.waitUntilReady(timeout: .seconds(5))
+        XCTAssertFalse(ready, "The run is skipped, never sent direct")
+        XCTAssertTrue(engines.isEmpty)
+        XCTAssertEqual(TorNetwork.currentRoute(defaults, readable: false), .blocked)
+
+        // The switch can be read again, and it is off: the work goes.
+        switchReadable = true
+        let readyNow = await tor.waitUntilReady(timeout: .seconds(5))
+        XCTAssertTrue(readyNow)
+        XCTAssertEqual(TorNetwork.currentRoute(defaults, readable: true), .direct)
+    }
+
+    /// DI5. The background price check makes no request in that state, and
+    /// does not ask tor (the switch is not known).
+    func testPriceCheckSkipsWhileProtectedDataIsNotAvailable() async {
+        var asked: [String] = []
+        let locked = await MoneroOneApp.priceCheck(
+            protectedDataAvailable: false,
+            torReady: { asked.append("tor"); return true },
+            fetch: { asked.append("fetch"); return true }
+        )
+        XCTAssertEqual(locked, .skippedStoresNotReadable)
+        XCTAssertFalse(locked.ran)
+        XCTAssertEqual(asked, [])
+
+        let torLate = await MoneroOneApp.priceCheck(
+            protectedDataAvailable: true,
+            torReady: { false },
+            fetch: { asked.append("fetch"); return true }
+        )
+        XCTAssertEqual(torLate, .skippedTorNotReady)
+        XCTAssertEqual(asked, [])
+
+        let saved = await MoneroOneApp.priceCheck(protectedDataAvailable: true, torReady: { true }, fetch: { true })
+        XCTAssertEqual(saved, .priceSaved)
+        XCTAssertTrue(saved.ran)
+        let none = await MoneroOneApp.priceCheck(protectedDataAvailable: true, torReady: { true }, fetch: { false })
+        XCTAssertEqual(none, .noPrice)
+        XCTAssertTrue(none.ran)
     }
 
     // MARK: Command line and port choice

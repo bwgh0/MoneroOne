@@ -198,6 +198,58 @@ final class TorNetworkTests: XCTestCase {
         XCTAssertEqual(TorNetwork.currentRoute(), .blocked)
     }
 
+    /// DI5. Before the first unlock after a restart UserDefaults reads as
+    /// empty, so the Tor switch reads "off". That is not the user's Tor
+    /// off: until the switch can be read, nothing connects.
+    func testSwitchThatCannotBeReadBlocksTheRoute() throws {
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: 9050))
+        let live = TorNetwork.Proxy(host: "127.0.0.1", port: port)
+        XCTAssertEqual(TorNetwork.proxyText(enabled: false, readable: false, live: nil), TorNetwork.notReadyProxyText)
+        XCTAssertEqual(TorNetwork.route(enabled: false, readable: false, live: nil), .blocked)
+        XCTAssertEqual(TorNetwork.route(enabled: false, readable: false, live: live), .blocked)
+        // A switch that reads "on" was read: the route is the Tor route.
+        XCTAssertEqual(TorNetwork.route(enabled: true, readable: false, live: nil), .blocked)
+        XCTAssertEqual(TorNetwork.route(enabled: true, readable: false, live: live), .tor(live))
+        // A switch that can be read is as before.
+        XCTAssertEqual(TorNetwork.route(enabled: false, readable: true, live: nil), .direct)
+        XCTAssertEqual(TorNetwork.route(enabled: false, readable: true, live: live), .direct)
+        XCTAssertEqual(TorNetwork.route(enabled: true, readable: true, live: nil), .blocked)
+        XCTAssertEqual(TorNetwork.route(enabled: true, readable: true, live: live), .tor(live))
+
+        // The read itself, from an empty store.
+        let suite = "TorNetworkTests-emptyStore"
+        let empty = try XCTUnwrap(UserDefaults(suiteName: suite))
+        empty.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let savedLive = TorNetwork.liveProxy
+        addTeardownBlock { TorNetwork.setLiveProxy(savedLive) }
+        TorNetwork.setLiveProxy(nil)
+        XCTAssertFalse(TorNetwork.isEnabled(empty))
+        XCTAssertEqual(TorNetwork.proxyText(empty, readable: false), TorNetwork.notReadyProxyText)
+        XCTAssertEqual(TorNetwork.currentRoute(empty, readable: false), .blocked)
+        XCTAssertEqual(TorNetwork.currentRoute(empty, readable: true), .direct)
+    }
+
+    /// DI5. A request in that state sends nothing.
+    func testSwitchThatCannotBeReadSendsNothing() async throws {
+        let suite = "TorNetworkTests-emptyStore"
+        let empty = try XCTUnwrap(UserDefaults(suiteName: suite))
+        empty.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let savedLive = TorNetwork.liveProxy
+        addTeardownBlock { TorNetwork.setLiveProxy(savedLive) }
+        TorNetwork.setLiveProxy(nil)
+
+        let session = TorURLSession(route: { TorNetwork.currentRoute(UserDefaults(suiteName: suite) ?? .standard, readable: false) })
+        let url = try XCTUnwrap(URL(string: "https://monero.one/api/v1/price"))
+        do {
+            _ = try await session.data(from: url)
+            XCTFail("No request before the switch can be read")
+        } catch {
+            XCTAssertEqual(error as? TorNetwork.RouteError, .proxyInvalid)
+        }
+    }
+
     func testProxyConfigurationNeverFailsOver() throws {
         let proxy = try XCTUnwrap(TorNetwork.parseProxy("127.0.0.1:9050"))
         XCTAssertFalse(TorNetwork.proxyConfiguration(for: proxy).allowFailover)

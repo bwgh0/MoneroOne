@@ -63,7 +63,7 @@ struct MoneroOneApp: App {
         // Keychain, and write what they find. Before the first unlock after
         // a restart both read as empty, so they wait until the stores can be
         // read (`ProtectedData`). On a normal launch they run here, at once.
-        ProtectedData.shared.whenAvailable { _ in
+        ProtectedData.shared.whenAvailable { late in
             // What's New: at every launch, before onboarding can create a
             // wallet. With no wallet list on disk (UserDefaults, deleted with the
             // app, unlike the Keychain) the newest notes count as seen, so a
@@ -89,6 +89,11 @@ struct MoneroOneApp: App {
             // ready, no connection is made.
             TorNetwork.migrateLegacySetting()
             BuiltInTor.shared.sync()
+            // Until now the route was blocked, because the Tor switch could
+            // not be read. Everything that follows the route reads it again.
+            if late {
+                NotificationCenter.default.post(name: TorNetwork.routeInputsDidChange, object: nil)
+            }
         }
 
         // Register background task for price checking
@@ -316,21 +321,51 @@ struct MoneroOneApp: App {
 
         // Perform price check
         Task {
-            // With Tor on, the check waits for tor inside the task's time,
-            // and skips this run when tor is not ready. It never goes direct.
-            guard await BuiltInTor.shared.waitUntilReady(timeout: .seconds(20)) else {
-                DiagnosticLog.shared.log("Price check: skipped, tor not ready")
-                task.setTaskCompleted(success: false)
-                return
-            }
-            let saved = await runPriceCheck()
-            DiagnosticLog.shared.log(saved ? "Price check: price saved" : "Price check: no price")
-            task.setTaskCompleted(success: true)
+            let outcome = await priceCheck(
+                protectedDataAvailable: ProtectedData.shared.isAvailable,
+                torReady: { await BuiltInTor.shared.waitUntilReady(timeout: .seconds(20)) },
+                fetch: { await runPriceCheck() }
+            )
+            DiagnosticLog.shared.log(outcome.logLine)
+            task.setTaskCompleted(success: outcome.ran)
         }
 
         task.expirationHandler = {
             task.setTaskCompleted(success: false)
         }
+    }
+
+    enum PriceCheckOutcome: Equatable {
+        case skippedStoresNotReadable
+        case skippedTorNotReady
+        case priceSaved
+        case noPrice
+
+        var logLine: String {
+            switch self {
+            case .skippedStoresNotReadable: return "Price check: skipped, the phone was not unlocked since its restart"
+            case .skippedTorNotReady: return "Price check: skipped, tor not ready"
+            case .priceSaved: return "Price check: price saved"
+            case .noPrice: return "Price check: no price"
+            }
+        }
+
+        /// The check made its requests.
+        var ran: Bool { self == .priceSaved || self == .noPrice }
+    }
+
+    /// One background price check. iOS can run it in a process that
+    /// started before the first unlock after a restart. UserDefaults reads
+    /// as empty there, so the Tor switch reads "off": the check makes no
+    /// request and does not ask tor. With Tor on, it waits for tor inside
+    /// the task's time (`torReady`), and skips this run when tor is not
+    /// ready. It never goes direct. `fetch` is true when a price was saved.
+    static func priceCheck(protectedDataAvailable: Bool,
+                           torReady: () async -> Bool,
+                           fetch: () async -> Bool) async -> PriceCheckOutcome {
+        guard protectedDataAvailable else { return .skippedStoresNotReadable }
+        guard await torReady() else { return .skippedTorNotReady }
+        return await fetch() ? .priceSaved : .noPrice
     }
 
     /// The background price check: the price, and the samples of the range

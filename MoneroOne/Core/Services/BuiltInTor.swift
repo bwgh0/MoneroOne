@@ -678,6 +678,8 @@ final class BuiltInTor: ObservableObject {
     private let makeEngine: () -> TorEngine
     private let sendsInFlight: SendsInFlight
     private let sendWaitLimit: Duration
+    /// False while UserDefaults cannot be read (`ProtectedData`).
+    private let switchReadable: () -> Bool
 
     /// The longest wait for a send in flight before tor's network goes off:
     /// wallet2's own commit timeout (3 min 30 s) and a margin.
@@ -702,13 +704,15 @@ final class BuiltInTor: ObservableObject {
          arguments: @escaping () throws -> [String] = BuiltInTor.defaultArguments,
          makeEngine: @escaping () -> TorEngine = { EmbeddedTorEngine() },
          sendsInFlight: SendsInFlight = .shared,
-         sendWaitLimit: Duration = BuiltInTor.sendWaitLimit) {
+         sendWaitLimit: Duration = BuiltInTor.sendWaitLimit,
+         switchReadable: @escaping () -> Bool = { ProtectedData.shared.isAvailable }) {
         self.defaults = defaults
         self.failAfter = failAfter
         self.arguments = arguments
         self.makeEngine = makeEngine
         self.sendsInFlight = sendsInFlight
         self.sendWaitLimit = sendWaitLimit
+        self.switchReadable = switchReadable
     }
 
     nonisolated static func defaultArguments() throws -> [String] {
@@ -737,9 +741,11 @@ final class BuiltInTor: ObservableObject {
     /// For background work. With the switch on, it starts tor and waits
     /// until tor is ready. True when the work can connect now: Tor is off,
     /// or tor is ready. False when tor is not ready after `timeout`: skip
-    /// the work, so it never goes direct.
+    /// the work, so it never goes direct. Also false while the switch
+    /// reads "off" and cannot be read (before the first unlock after a
+    /// restart UserDefaults reads as empty): that is not Tor off.
     func waitUntilReady(timeout: Duration) async -> Bool {
-        guard isEnabled else { return true }
+        guard isEnabled else { return switchReadable() }
         sync()
         if status == .connected { return true }
         guard engine != nil else { return false }

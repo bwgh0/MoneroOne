@@ -1867,10 +1867,14 @@ class WalletManager: ObservableObject {
     /// in memory can then be empty while wallets are stored: a save would
     /// add a wallet a second time, or replace the stored list. The gate is
     /// asked once more first; when it opens, the stored list loads. Stored
-    /// list data that does not decode stops the save too.
+    /// list data that does not decode stops the save too. So does a stored
+    /// list that loads at this ask: the flow began on Welcome while the
+    /// phone held wallets.
     private func requireReadableStores() throws {
+        let listWasEmpty = wallets.isEmpty
         saveGate.recheck()
         guard saveGate.isAvailable, walletStore.canSaveList else { throw WalletError.saveFailed }
+        if listWasEmpty, !wallets.isEmpty { throw WalletError.saveFailed }
     }
 
     // MARK: - Init
@@ -1902,7 +1906,8 @@ class WalletManager: ObservableObject {
 
     /// The process started before the first unlock after a restart, so the
     /// wallet list read as empty. Reads it again now that it can be read.
-    private func reloadWalletListAfterFirstUnlock() {
+    /// Internal for tests.
+    func reloadWalletListAfterFirstUnlock() {
         guard wallets.isEmpty, !isUnlocked else { return }
         checkForExistingWallet()
         refreshWalletsNeedingRestore()

@@ -899,6 +899,33 @@ final class SaveBeforeFirstUnlockTests: XCTestCase {
         XCTAssertTrue(stale.wallets.isEmpty)
     }
 
+    /// R-ID2: the gate stayed shut through the cover, so Welcome showed on
+    /// a phone with wallets. The gate opens only at the save of Create, and
+    /// the stored list loads in that moment. The new wallet must not join
+    /// that list (with its own PIN length and Face ID PIN): the save fails,
+    /// and the PIN screen shows, as the list is no longer empty.
+    func testNoWalletIsSavedWhenTheStoredListLoadsAtTheSave() throws {
+        let stale = WalletManager()
+        let words = stale.generatePolyseed()
+        try WalletManager().addWallet(name: "W", mnemonic: stale.generatePolyseed(), pin: pin)
+        XCTAssertTrue(stale.wallets.isEmpty, "the test did not leave the list in memory empty")
+        final class Unlocked { var yes = false }
+        let unlocked = Unlocked()
+        let gate = ProtectedData(keychainAnswers: { unlocked.yes }, defaultsAnswer: { unlocked.yes }, center: nil)
+        gate.whenAvailable { late in
+            if late { stale.reloadWalletListAfterFirstUnlock() }
+        }
+        stale.saveGate = gate
+        unlocked.yes = true
+
+        XCTAssertThrowsError(try stale.addWallet(name: "Create", mnemonic: words, pin: pin)) {
+            assertSaveFailed($0, "create")
+        }
+        XCTAssertEqual(WalletStore().loadWallets().map(\.name), ["W"])
+        XCTAssertEqual(stale.wallets.map(\.name), ["W"], "the stored list loaded")
+        XCTAssertTrue(stale.hasWallet)
+    }
+
     /// Stored list data that does not decode is never replaced: it can
     /// hold wallets that this build cannot read.
     func testAStoredListThatDoesNotDecodeIsNotReplaced() throws {

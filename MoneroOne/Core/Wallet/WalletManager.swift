@@ -640,8 +640,10 @@ class WalletManager: ObservableObject {
         // Its own task: the sheet's task ending cannot cut a send or the
         // view wallet's restart short.
         let run = Task { @MainActor in
-            await self.runHardwareSessionSteps(send: send, onSent: onSent, active: active,
-                                               deviceWalletId: deviceWalletId, viewKeys: viewKeys)
+            // The view wallet that the session's end opens again is this
+            // wallet's: it shows only while this wallet is the open one.
+            await self.runHardwareSessionSteps(send: send, onSent: onSent, active: active, deviceWalletId: deviceWalletId,
+                                               viewKeys: (active.id, viewKeys.address, viewKeys.viewKey))
         }
         hardwareSessionRun = run
         await run.value
@@ -652,7 +654,7 @@ class WalletManager: ObservableObject {
         onSent: ((String) -> Void)?,
         active: WalletInfo,
         deviceWalletId: String,
-        viewKeys: (address: String, viewKey: String)
+        viewKeys: (walletId: UUID, address: String, viewKey: String)
     ) async {
         defer {
             hardwareSessionRunning = false
@@ -1004,6 +1006,8 @@ class WalletManager: ObservableObject {
             try await restartViewWallet(viewKeys, lockCount: openLockCount)
         } catch _ where lockCount != openLockCount {
             TrezorLog.log("[Session] app locked during the session; VIEW opens at the next unlock")
+        } catch WalletError.walletMismatch {
+            TrezorLog.log("[Session] another wallet is open now; VIEW stays closed")
         } catch {
             TrezorLog.log("[Session] VIEW restore FAILED: %@", error.localizedDescription)
             let message = String(localized: "Couldn't restore view-only wallet — relaunch the app.")
@@ -1140,7 +1144,7 @@ class WalletManager: ObservableObject {
         return String(localized: "Send failed: \(walletError.isEmpty ? error.localizedDescription : walletError)")
     }
 
-    private func failSessionAndRestoreView(message: String, viewKeys: (address: String, viewKey: String),
+    private func failSessionAndRestoreView(message: String, viewKeys: (walletId: UUID, address: String, viewKey: String),
                                            lockCount openLockCount: Int, mayHaveSent: Bool = false) async {
         DiagnosticLog.shared.log("Trezor session failed: \(message)")
         hardwareSessionState = .tearingDown
@@ -1155,7 +1159,7 @@ class WalletManager: ObservableObject {
 
     /// The sheet's Cancel took effect and FULL is stopped: the view wallet
     /// starts again. The state stays idle, since the sheet is gone.
-    private func endCancelledSession(viewKeys: (address: String, viewKey: String), lockCount openLockCount: Int) async {
+    private func endCancelledSession(viewKeys: (walletId: UUID, address: String, viewKey: String), lockCount openLockCount: Int) async {
         TrezorLog.log("[Session] cancelled, restoring VIEW")
         DiagnosticLog.shared.log("Trezor session cancelled")
         hardwareSessionState = .tearingDown
@@ -1170,11 +1174,13 @@ class WalletManager: ObservableObject {
     /// Starts the view wallet at the end of a session. After a Cancel the
     /// user is back on the screen the sheet came from, so the screens are
     /// not rebuilt (`walletSessionId` stays).
-    private func restartViewWallet(_ viewKeys: (address: String, viewKey: String), lockCount openLockCount: Int) async throws {
+    private func restartViewWallet(_ viewKeys: (walletId: UUID, address: String, viewKey: String), lockCount openLockCount: Int) async throws {
         let keepScreens = hardwareSessionCancelled
         if keepScreens { sessionBumpedForSwitch = true }
-        defer { if keepScreens { sessionBumpedForSwitch = false } }
-        try await startWalletFromViewKey(address: viewKeys.address, viewKey: viewKeys.viewKey, lockCount: openLockCount)
+        // A wallet switch that began meanwhile owns the flag until it ends.
+        defer { if keepScreens, !isSwitchingWallet { sessionBumpedForSwitch = false } }
+        try await startWalletFromViewKey(address: viewKeys.address, viewKey: viewKeys.viewKey,
+                                         walletId: viewKeys.walletId, lockCount: openLockCount)
     }
 
     /// The step a hardware send runs once the Trezor signed, before the
@@ -1516,6 +1522,9 @@ class WalletManager: ObservableObject {
     /// still starting rebuilt the tree again and the list flickered open
     /// and shut.
     @Published private(set) var isSwitchingWallet = false
+    /// The target of the newest switch that phase 1 started. Phase 2 of an
+    /// older switch leaves `isSwitchingWallet` on.
+    private var newestSwitchTargetId: UUID?
     /// Phase 1 of a switch already rebuilt the tree for the target wallet;
     /// the start path that follows must not rebuild it a second time.
     private var sessionBumpedForSwitch = false
@@ -1751,7 +1760,23 @@ class WalletManager: ObservableObject {
     /// Watches the Tor route; see `restartIfTorRouteChanged`.
     private var torRouteObserver: NSObjectProtocol?
     private var cancellables = Set<AnyCancellable>()
-    private var currentSeed: [String]?
+    /// The seed in memory, with the wallet it was read for.
+    private var heldSeed: (walletId: UUID, words: [String])?
+    /// The open wallet's seed. Nil when the seed in memory is another
+    /// wallet's: Add Wallet makes the new wallet the open one before its
+    /// own seed is read, and a restart or a Reset Sync Data in that time
+    /// must not open the previous wallet under the new one.
+    private var currentSeed: [String]? {
+        heldSeed?.walletId == activeWallet?.id ? heldSeed?.words : nil
+    }
+    /// The wallet that `moneroWallet` was opened for.
+    private var liveWalletId: UUID?
+    /// The running wallet when it is the open wallet's own. The seed and
+    /// key readers use it, so they never give another wallet's words or
+    /// view key under the open wallet's name.
+    private var openWalletsLiveWallet: MoneroWallet? {
+        liveWalletId == activeWallet?.id ? moneroWallet : nil
+    }
     /// Cached PIN for the active session. Internal so the hardware
     /// session sheet can re-unlock the primary wallet after a sidecar
     /// teardown without prompting the user again — the user already
@@ -2587,9 +2612,13 @@ class WalletManager: ObservableObject {
         historyHeldForWalletId = activeWallet?.id
         if syncState == .synced { holdSyncedThroughRestart() }
         sessionBumpedForSwitch = true
-        defer { sessionBumpedForSwitch = false }
+        // A wallet switch that began meanwhile owns the flag until it ends.
+        defer { if !isSwitchingWallet { sessionBumpedForSwitch = false } }
         do {
             try await unlock(pin: pin)
+        } catch WalletError.walletMismatch {
+            // A wallet switch made another wallet the open one during this
+            // restart. The switch opens it: no error, and no lock.
         } catch {
             if syncedHeldForWalletId != nil {
                 endSyncedHold()
@@ -2744,9 +2773,13 @@ class WalletManager: ObservableObject {
                 guard let seedPhrase = seedResult else {
                     throw WalletError.invalidPin
                 }
+                // A lock or a wallet switch came in during the Keychain
+                // read: keep no seed in memory for it.
+                guard lockCount == openLockCount else { throw WalletError.notUnlocked }
+                guard isOpenWallet(active.id) else { throw WalletError.walletMismatch }
                 let mnemonic = seedPhrase.split(separator: " ").map(String.init)
-                currentSeed = mnemonic
-                try await startWalletFromSeed(mnemonic, lockCount: openLockCount)
+                heldSeed = (active.id, mnemonic)
+                try await startWalletFromSeed(mnemonic, walletId: active.id, lockCount: openLockCount)
 
                 // Populate derivedWalletId lazily for wallets created before the
                 // field existed, so future duplicate-seed checks catch them.
@@ -2759,8 +2792,10 @@ class WalletManager: ObservableObject {
                 guard let keys = viewKeys else {
                     throw WalletError.invalidPin
                 }
-                currentSeed = nil
-                try await startWalletFromViewKey(address: keys.address, viewKey: keys.viewKey, lockCount: openLockCount)
+                guard lockCount == openLockCount else { throw WalletError.notUnlocked }
+                guard isOpenWallet(active.id) else { throw WalletError.walletMismatch }
+                heldSeed = nil
+                try await startWalletFromViewKey(address: keys.address, viewKey: keys.viewKey, walletId: active.id, lockCount: openLockCount)
 
                 populateDerivedWalletIdIfMissing(for: active.id, viewOnlyAddress: keys.address, viewKey: keys.viewKey)
             }
@@ -2815,14 +2850,25 @@ class WalletManager: ObservableObject {
         if activeWallet?.id == walletId { activeWallet = info }
     }
 
+    /// True while `walletId` is the open wallet and still in the wallet list.
+    /// An open shows its wallet only then: Delete Wallet can remove the
+    /// wallet that still opens and make the next wallet the open one.
+    private func isOpenWallet(_ walletId: UUID) -> Bool {
+        activeWallet?.id == walletId && wallets.contains { $0.id == walletId }
+    }
+
     /// Common wallet start logic used by unlock and switchToWallet.
+    /// `walletId` is the wallet the caller read the keys for.
     /// `openLockCount` is `lockCount` from before the caller's first await.
-    private func startWalletFromSeed(_ mnemonic: [String], lockCount openLockCount: Int) async throws {
+    private func startWalletFromSeed(_ mnemonic: [String], walletId: UUID, lockCount openLockCount: Int) async throws {
         beginOpen()
         defer { endOpen() }
         // A lock came in before this open. Touch nothing: the wallet that
         // the next unlock opens can already run.
         guard lockCount == openLockCount else { throw WalletError.notUnlocked }
+        // Another wallet is the open wallet now. Touch nothing: its own
+        // open can already run or show.
+        guard isOpenWallet(walletId) else { throw WalletError.walletMismatch }
 
         // Tear down existing wallet if running (e.g. adding a wallet while unlocked)
         cancellables.removeAll()
@@ -2834,6 +2880,7 @@ class WalletManager: ObservableObject {
             // touching the same process-global C++ state, which crashes
             // SIGSEGV on the bg refresh thread.
             await oldWallet.stopAsync()
+            guard isOpenWallet(walletId) else { throw WalletError.walletMismatch }
         }
 
         // Intentionally skip @Published resets here: firing 7 back-to-back
@@ -2866,7 +2913,7 @@ class WalletManager: ObservableObject {
         let wallet: MoneroWallet
         do {
             if let openForTesting {
-                wallet = try await openForTesting(activeWallet?.id)
+                wallet = try await openForTesting(walletId)
             } else {
                 wallet = MoneroWallet()
                 try await wallet.create(seed: mnemonic, restoreHeight: walletRestoreHeight, resetSuffix: resetSuffix, networkType: networkType)
@@ -2880,6 +2927,15 @@ class WalletManager: ObservableObject {
             DiagnosticLog.shared.log("Locked during a wallet open: stopped the new wallet")
             await wallet.stopAsync()
             throw WalletError.notUnlocked
+        }
+        // The wallet was deleted while it opened, and another wallet is
+        // the open wallet now. Stop this one before it shows: its address,
+        // balance, history and restore height must not show or be saved
+        // under the other wallet.
+        guard isOpenWallet(walletId) else {
+            DiagnosticLog.shared.log("Open wallet changed during a wallet open: stopped the new wallet")
+            await wallet.stopAsync()
+            throw WalletError.walletMismatch
         }
 
         let runtimeAddress = wallet.primaryAddress
@@ -2905,11 +2961,12 @@ class WalletManager: ObservableObject {
 
     /// Open a view-only wallet from a primary address + private view key.
     /// Mirrors `startWalletFromSeed` but routes through `MoneroWallet.createWatchOnly`.
-    private func startWalletFromViewKey(address: String, viewKey: String, lockCount openLockCount: Int) async throws {
+    private func startWalletFromViewKey(address: String, viewKey: String, walletId: UUID, lockCount openLockCount: Int) async throws {
         beginOpen()
         defer { endOpen() }
         // See `startWalletFromSeed`.
         guard lockCount == openLockCount else { throw WalletError.notUnlocked }
+        guard isOpenWallet(walletId) else { throw WalletError.walletMismatch }
 
         cancellables.removeAll()
         if let oldWallet = moneroWallet {
@@ -2917,6 +2974,7 @@ class WalletManager: ObservableObject {
             // See `startWalletFromSeed` — must await C++ teardown before
             // creating the new (view-only) wallet to avoid a wallet2 race.
             await oldWallet.stopAsync()
+            guard isOpenWallet(walletId) else { throw WalletError.walletMismatch }
         }
 
         // Same rationale as `startWalletFromSeed`: skip the batch of 7
@@ -2937,7 +2995,7 @@ class WalletManager: ObservableObject {
         let wallet: MoneroWallet
         do {
             if let openForTesting {
-                wallet = try await openForTesting(activeWallet?.id)
+                wallet = try await openForTesting(walletId)
             } else {
                 wallet = MoneroWallet()
                 try await wallet.createWatchOnly(
@@ -2955,6 +3013,12 @@ class WalletManager: ObservableObject {
             DiagnosticLog.shared.log("Locked during a wallet open: stopped the new wallet")
             await wallet.stopAsync()
             throw WalletError.notUnlocked
+        }
+        // See `startWalletFromSeed`.
+        guard isOpenWallet(walletId) else {
+            DiagnosticLog.shared.log("Open wallet changed during a wallet open: stopped the new wallet")
+            await wallet.stopAsync()
+            throw WalletError.walletMismatch
         }
 
         // View-only wallets get their primary address directly from the user —
@@ -2988,6 +3052,7 @@ class WalletManager: ObservableObject {
         // history this wallet sends in that gap must not show under the next
         // one, or be saved to its WalletInfo.
         let boundWalletId = activeWallet?.id
+        liveWalletId = boundWalletId
 
         // Bind wallet state to manager state with widget updates
         wallet.$balance
@@ -3240,7 +3305,7 @@ class WalletManager: ObservableObject {
         // finish the other files now.
         WalletFileRekeyPass.shared.start(first: activeWallet?.derivedWalletId, after: 5)
 
-        currentSeed = nil
+        heldSeed = nil
         currentPin = nil
         biometryStateAtUnlock = nil
         isUnlocked = false
@@ -3785,12 +3850,12 @@ class WalletManager: ObservableObject {
 
     /// Returns the legacy 25-word seed from the running wallet.
     func getLegacySeed() -> [String]? {
-        moneroWallet?.getLegacySeed()
+        openWalletsLiveWallet?.getLegacySeed()
     }
 
     /// Returns the polyseed (16 words) if wallet was created with one.
     func getPolyseed() -> [String]? {
-        moneroWallet?.getPolyseed()
+        openWalletsLiveWallet?.getPolyseed()
     }
 
     /// Per-transaction secret key for the given outgoing tx, usable by the
@@ -4482,7 +4547,7 @@ class WalletManager: ObservableObject {
     /// seeded and view-only wallets so any wallet can be exported to
     /// another device as view-only.
     var currentViewKey: String? {
-        moneroWallet?.secretViewKey
+        openWalletsLiveWallet?.secretViewKey
     }
 
     /// Atomic snapshot of everything the view-key export screen needs,
@@ -4493,7 +4558,7 @@ class WalletManager: ObservableObject {
     /// a share payload with wallet A's address and wallet B's view key.
     func exportViewKeyData(expectedWalletId: UUID) -> (address: String, viewKey: String, restoreHeight: UInt64)? {
         guard let active = activeWallet, active.id == expectedWalletId else { return nil }
-        guard let wallet = moneroWallet else { return nil }
+        guard let wallet = openWalletsLiveWallet else { return nil }
         let snapshotAddress = primaryAddress
         // A null-key address or all-zero view key means the wallet's keys
         // never loaded (MoneroKit also filters these; this is the app-side
@@ -4790,7 +4855,7 @@ class WalletManager: ObservableObject {
             let oldWallet = moneroWallet
             moneroWallet = nil
             Task.detached { [oldWallet] in let _ = oldWallet }
-            currentSeed = nil
+            heldSeed = nil
             isUnlocked = false
             balance = 0
             unlockedBalance = 0
@@ -4867,7 +4932,7 @@ class WalletManager: ObservableObject {
         historyHeldForWalletId = nil
         endSyncedHold()
         syncState = .connecting
-        currentSeed = nil
+        heldSeed = nil
         connectionStage = .connecting
         daemonHeight = 0
         walletHeight = 0
@@ -4875,6 +4940,7 @@ class WalletManager: ObservableObject {
         walletSessionId = UUID()
         sessionBumpedForSwitch = true
         isSwitchingWallet = true
+        newestSwitchTargetId = target.id
         transactions = []
         subaddresses = []
         userCreatedSubaddressIndices = []
@@ -4886,13 +4952,19 @@ class WalletManager: ObservableObject {
     func completeSwitchToWallet(target: WalletInfo, persistPrevious: WalletInfo? = nil) async throws {
         let openLockCount = lockCount
         defer {
-            isSwitchingWallet = false
-            sessionBumpedForSwitch = false
-            // A node, login or proxy change came in while this switch opened
-            // its wallet. Restart, so the wallet uses the change.
-            if restartAfterSwitch {
-                restartAfterSwitch = false
-                restartActiveWallet()
+            // Delete Wallet of this switch's target started a newer switch.
+            // That one ends the switch: until then the wallet list takes no
+            // tap, and a node change waits.
+            if newestSwitchTargetId == nil || newestSwitchTargetId == target.id {
+                newestSwitchTargetId = nil
+                isSwitchingWallet = false
+                sessionBumpedForSwitch = false
+                // A node, login or proxy change came in while this switch opened
+                // its wallet. Restart, so the wallet uses the change.
+                if restartAfterSwitch {
+                    restartAfterSwitch = false
+                    restartActiveWallet()
+                }
             }
         }
         // A node or proxy change can still be restarting the previous
@@ -4932,6 +5004,10 @@ class WalletManager: ObservableObject {
             DiagnosticLog.shared.log("Locked during a wallet switch: opened no wallet")
             throw WalletError.notUnlocked
         }
+        // Delete Wallet removed the target while the old wallet stopped,
+        // and another wallet is the open wallet now. Read no keys and open
+        // no wallet.
+        guard isOpenWallet(target.id) else { throw WalletError.walletMismatch }
         if walletsNeedingRestore.contains(target.id) { throw WalletError.keysMissing }
 
         // Route by wallet source. View-only and hardware wallets share the
@@ -4944,15 +5020,15 @@ class WalletManager: ObservableObject {
                 throw WalletError.invalidPin
             }
             let mnemonic = seedPhrase.split(separator: " ").map(String.init)
-            currentSeed = mnemonic
-            try await startWalletFromSeed(mnemonic, lockCount: openLockCount)
+            heldSeed = (target.id, mnemonic)
+            try await startWalletFromSeed(mnemonic, walletId: target.id, lockCount: openLockCount)
 
         case .viewOnly, .hardware:
             guard let keys = try keychain.getViewOnly(pin: pin, walletId: target.id) else {
                 throw WalletError.invalidPin
             }
-            currentSeed = nil
-            try await startWalletFromViewKey(address: keys.address, viewKey: keys.viewKey, lockCount: openLockCount)
+            heldSeed = nil
+            try await startWalletFromViewKey(address: keys.address, viewKey: keys.viewKey, walletId: target.id, lockCount: openLockCount)
         }
     }
 

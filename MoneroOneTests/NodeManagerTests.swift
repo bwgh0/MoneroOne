@@ -1008,6 +1008,15 @@ private final class SpyWallet: MoneroWallet {
     override var openedPrimaryAddress: String { openedAddress }
     var openError = ""
     override var deviceOpenError: String { openError }
+
+    /// What Backup Seed's other formats and Export View Key read from the
+    /// live wallet. Nil, as with no kit.
+    var legacyWords: [String]?
+    override func getLegacySeed() -> [String]? { legacyWords }
+    var polyseedWords: [String]?
+    override func getPolyseed() -> [String]? { polyseedWords }
+    var viewKey: String?
+    override var secretViewKey: String? { viewKey }
 }
 
 /// The order of the steps a test watches.
@@ -1978,6 +1987,7 @@ final class TrezorSessionWalletCheckTests: XCTestCase {
     /// `viewAgain` is the view wallet that opens when the session ends.
     private func managerRunning() async -> (manager: WalletManager, viewAgain: SpyWallet) {
         let manager = WalletManager()
+        manager.wallets = [info]
         manager.activeWallet = info
         manager.isUnlocked = true
         manager.setCurrentPinForTesting(pin)
@@ -2151,6 +2161,65 @@ final class TrezorSessionWalletCheckTests: XCTestCase {
         await manager.runHardwareSyncSession()
 
         XCTAssertEqual(events.items, ["startSync", "stop", "stopped"], "the session goes on as before the address check")
+    }
+
+    /// Cancel closes the sheet while the session still winds down. The user
+    /// then switches to another wallet. The end of the session opens no view
+    /// wallet of the Trezor under that wallet (IK8-T).
+    func testASwitchAfterCancelKeepsTheTrezorWalletOffTheNextWallet() async throws {
+        let activeIdKey = "one.monero.walletStore.activeWalletId"
+        let savedActiveId = UserDefaults.standard.string(forKey: activeIdKey)
+        let other = WalletInfo(id: UUID(), name: "Other", source: .seed(.polyseed), createdAt: Date(), restoreHeight: 0, syncResetCount: 0,
+                               userCreatedSubaddressIndices: [], cachedPrimaryAddress: nil, cachedBalance: nil)
+        try keychain.saveSeed("other seed words", pin: pin, walletId: other.id)
+        defer {
+            keychain.deleteSeed(walletId: other.id)
+            UserDefaults.standard.set(savedActiveId, forKey: activeIdKey)
+        }
+        let (manager, trezorView) = await managerRunning()
+        manager.wallets = [info, other]
+        let events = EventLog()
+        let fullOpens = Gate()
+        let fullOpenEnds = Gate()
+        manager.openFullWalletForTesting = { [self] _ in
+            fullOpens.open()
+            await fullOpenEnds.wait()
+            return fullWallet(manager, events: EventLog(), opened: walletA)
+        }
+        let otherWallet = SpyWallet()
+        otherWallet.mainAddress = "address-of-other"
+        otherWallet.log = { events.add("other \($0)") }
+        trezorView.mainAddress = walletA
+        var opens = 0
+        manager.openWalletForTesting = { _ in
+            opens += 1
+            guard opens == 1 else {
+                events.add("open the trezor view")
+                return trezorView
+            }
+            events.add("open other")
+            return otherWallet
+        }
+
+        let session = Task { await manager.runHardwareSyncSession() }
+        await fullOpens.wait()
+        // Cancel: the sheet closes and the main screen is live again.
+        manager.cancelHardwareSession()
+        let tap = try XCTUnwrap(manager.prepareSwitchToWallet(id: other.id))
+        try await manager.completeSwitchToWallet(target: tap.target, persistPrevious: tap.previous)
+        XCTAssertTrue(manager.moneroWallet === otherWallet)
+        // The session sees the Cancel, stops the FULL wallet and ends.
+        fullOpenEnds.open()
+        await session.value
+
+        XCTAssertEqual(events.items, ["open other"], "The session opens no wallet, and the other wallet keeps running")
+        XCTAssertTrue(manager.moneroWallet === otherWallet, "The other wallet stays the bound wallet")
+        XCTAssertEqual(manager.activeWallet?.id, other.id)
+        XCTAssertEqual(manager.primaryAddress, "address-of-other", "Receive shows the other wallet's address")
+        XCTAssertFalse(manager.isViewOnly, "The other wallet can still send")
+        XCTAssertTrue(manager.isUnlocked)
+        XCTAssertEqual(manager.hardwareSessionState, .idle)
+        manager.lock()
     }
 }
 
@@ -2350,6 +2419,530 @@ final class LockDuringOpenTests: XCTestCase {
         XCTAssertEqual(events.items, ["old stop", "open", "old stopped"], "The switch opens no second wallet")
         XCTAssertTrue(manager.isUnlocked)
         XCTAssertTrue(manager.moneroWallet === opened)
+    }
+}
+
+// MARK: - Another wallet becomes the open wallet during a wallet open (IK8)
+
+/// Edit Wallet can delete the wallet that a switch still opens. The delete
+/// makes the next wallet the open wallet and starts a second switch. The
+/// wallet that the first switch opened is the removed one: it stops, and its
+/// address, balance and history never show under the next wallet. The second
+/// switch opens the next wallet once. The same rule holds for Remove All, a
+/// wallet switch during a restart, and Add Wallet. No wallet2 runs.
+@MainActor
+final class DeleteDuringOpenTests: XCTestCase {
+
+    private let pin = "123456"
+    private let keychain = KeychainStorage()
+    private let store = WalletStore()
+    /// The Monero General Fund's published view-only pair (see ViewKeyCheckTests).
+    private let fundAddress = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
+    private let fundViewKey = "f359631075708155cc3d92a32b75a7d02a5dcf27756707b47a2b31b21c389501"
+    private let nextRestoreHeight: UInt64 = 3_412_345
+    private var savedSettings: SavedNodeSettings!
+
+    override func setUp() async throws {
+        savedSettings = SavedNodeSettings()
+        ["selectedNodeURL", "customNodes"].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        UserDefaults.standard.set(false, forKey: "isTestnet")
+        UserDefaults.standard.set("http://localhost:1", forKey: "selectedNodeURL")
+        WalletManager().deleteAllWallets()
+        keychain.resetFailedAttempts()
+    }
+
+    override func tearDown() async throws {
+        WalletManager().deleteAllWallets()
+        keychain.resetFailedAttempts()
+        savedSettings.restore()
+    }
+
+    private func row(_ id: String) -> MoneroTransaction {
+        MoneroTransaction(id: id, type: .incoming, amount: 1, fee: 0, address: "", timestamp: Date(),
+                          confirmations: 20, status: .confirmed, memo: nil, blockHeight: 3_000_000)
+    }
+
+    /// Lets the main queue run what it holds, as `receive(on:)` sends there.
+    private func mainQueueDrained() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
+    /// Waits until `done` holds, 20 s at most (a switch waits 0.4 s and
+    /// derives the Keychain key from the PIN).
+    private func waitUntil(_ done: @MainActor () -> Bool) async throws {
+        for _ in 0..<2000 where !done() {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        await mainQueueDrained()
+    }
+
+    /// The wallets "Removed" and "Next", saved the way Add Wallet saves
+    /// them, and a manager that the PIN unlocked on "Next". "Next" is a seed
+    /// wallet. `running` is its open wallet.
+    private func managerUnlockedOnNext(removedIsViewOnly: Bool, running: SpyWallet) async throws
+        -> (manager: WalletManager, removed: WalletInfo, next: WalletInfo) {
+        let manager = WalletManager()
+        if removedIsViewOnly {
+            try await manager.restoreViewOnlyWallet(name: "Removed", address: fundAddress, viewKey: fundViewKey, pin: pin)
+        } else {
+            try manager.addWallet(name: "Removed", mnemonic: manager.generatePolyseed(), pin: pin)
+        }
+        let removed = try XCTUnwrap(manager.activeWallet)
+        try manager.addWallet(name: "Next", mnemonic: manager.generatePolyseed(), pin: pin, restoreHeight: nextRestoreHeight)
+        let next = try XCTUnwrap(manager.activeWallet)
+        manager.openWalletForTesting = { _ in running }
+        try await manager.unlock(pin: pin)
+        XCTAssertTrue(manager.moneroWallet === running)
+        XCTAssertEqual(manager.activeWallet?.id, next.id)
+        return (manager, removed, next)
+    }
+
+    /// A wallet that names itself in each value a screen can show.
+    private func spy(_ name: String, balance: Decimal, _ events: EventLog) -> SpyWallet {
+        let spy = SpyWallet()
+        spy.mainAddress = "address-of-\(name)"
+        spy.address = "address-of-\(name)"
+        spy.balance = balance
+        spy.unlockedBalance = balance
+        spy.transactions = [row("\(name)-1")]
+        spy.log = { events.add("\(name) \($0)") }
+        return spy
+    }
+
+    /// The wallet that the open of "Removed" returns, with values that no
+    /// screen of "Next" may show.
+    private func removedSpy(_ events: EventLog) -> SpyWallet {
+        spy("removed", balance: 9, events)
+    }
+
+    private func nextSpy(_ events: EventLog) -> SpyWallet {
+        spy("next", balance: 3, events)
+    }
+
+    /// Records each value that Receive, Home and Send read from the manager.
+    private func watch(_ manager: WalletManager, into shown: EventLog) -> [AnyCancellable] {
+        [
+            manager.$primaryAddress.sink { shown.add("main address \($0)") },
+            manager.$address.sink { shown.add("address \($0)") },
+            manager.$balance.sink { shown.add("balance \($0)") },
+            manager.$unlockedBalance.sink { shown.add("unlocked \($0)") },
+            manager.$transactions.sink { rows in shown.add("rows \(rows.map(\.id).joined(separator: ","))") },
+        ]
+    }
+
+    /// What the wallet `name` (balance 9) sends after its open: a new
+    /// receive address, a balance, a payment and a restore height. A bound
+    /// wallet shows and saves these.
+    private func sendsNews(_ spy: SpyWallet, _ name: String) async {
+        spy.address = "address-of-\(name)-2"
+        spy.balance = 11
+        spy.unlockedBalance = 11
+        spy.transactions = [row("\(name)-2"), row("\(name)-1")]
+        spy.actualRestoreHeight = 77
+        spy.syncState = .synced
+        await mainQueueDrained()
+    }
+
+    private func removedWalletSendsNews(_ spy: SpyWallet) async {
+        await sendsNews(spy, "removed")
+    }
+
+    /// The values of the wallet `name` (balance 9, then 11) that showed.
+    private func values(of name: String, in shown: EventLog) -> [String] {
+        shown.items.filter { $0.contains(name) || ["balance 9", "balance 11", "unlocked 9", "unlocked 11"].contains($0) }
+    }
+
+    private func removedValues(in shown: EventLog) -> [String] {
+        values(of: "removed", in: shown)
+    }
+
+    /// The words of `wallet` in the Keychain. A test compares them and
+    /// never prints them.
+    private func words(of wallet: WalletInfo) throws -> [String] {
+        try XCTUnwrap(keychain.getSeed(pin: pin, walletId: wallet.id)).split(separator: " ").map(String.init)
+    }
+
+    func testADeleteDuringTheOpenOfASeedWalletNeverShowsItUnderTheNextWallet() async throws {
+        try await checkADeleteDuringTheOpen(removedIsViewOnly: false)
+    }
+
+    func testADeleteDuringTheOpenOfAViewOnlyWalletNeverShowsItUnderTheNextWallet() async throws {
+        try await checkADeleteDuringTheOpen(removedIsViewOnly: true)
+    }
+
+    /// The user taps "Removed" in the wallet list and deletes it in Edit
+    /// Wallet while it still opens. The open then ends before the second
+    /// switch opens "Next".
+    private func checkADeleteDuringTheOpen(removedIsViewOnly: Bool) async throws {
+        let (manager, removed, next) = try await managerUnlockedOnNext(removedIsViewOnly: removedIsViewOnly, running: SpyWallet())
+        let events = EventLog()
+        let opening = Gate()
+        let openEnds = Gate()
+        let removedWallet = removedSpy(events)
+        let nextWallet = nextSpy(events)
+        manager.openWalletForTesting = { id in
+            guard id == removed.id else {
+                events.add("open next")
+                return nextWallet
+            }
+            events.add("open removed")
+            opening.open()
+            await openEnds.wait()
+            return removedWallet
+        }
+
+        let first = try XCTUnwrap(manager.prepareSwitchToWallet(id: removed.id))
+        let switching = Task { try await manager.completeSwitchToWallet(target: first.target, persistPrevious: first.previous) }
+        await opening.wait()
+        manager.deleteWallet(id: removed.id)
+        XCTAssertEqual(manager.activeWallet?.id, next.id, "The delete makes Next the open wallet")
+        XCTAssertEqual(manager.wallets.map(\.id), [next.id])
+        let shown = EventLog()
+        let watches = watch(manager, into: shown)
+        openEnds.open()
+        let result = await switching.result
+
+        XCTAssertThrowsError(try result.get(), "The first switch lost its wallet")
+        XCTAssertFalse(manager.moneroWallet === removedWallet, "The removed wallet never binds")
+        XCTAssertNotEqual(manager.primaryAddress, "address-of-removed", "Receive never shows the removed wallet's address")
+        XCTAssertTrue(manager.isSwitchingWallet, "The wallet list takes no tap while the second switch runs")
+        await removedWalletSendsNews(removedWallet)
+        XCTAssertEqual(removedValues(in: shown), [], "No value of the removed wallet showed under Next: \(shown.items)")
+
+        try await waitUntil { manager.moneroWallet === nextWallet }
+        await removedWalletSendsNews(removedWallet)
+        watches.forEach { $0.cancel() }
+
+        XCTAssertEqual(events.items, ["open removed", "removed stop", "removed stopped", "open next"],
+                       "The removed wallet stops, and Next opens once")
+        XCTAssertTrue(manager.moneroWallet === nextWallet, "The second switch opens Next")
+        XCTAssertTrue(manager.isUnlocked)
+        XCTAssertFalse(manager.isSwitchingWallet)
+        XCTAssertEqual(manager.activeWallet?.id, next.id)
+        XCTAssertEqual(manager.primaryAddress, "address-of-next")
+        XCTAssertEqual(manager.address, "address-of-next")
+        XCTAssertEqual(manager.balance, 3)
+        XCTAssertEqual(manager.unlockedBalance, 3)
+        XCTAssertEqual(manager.transactions.map(\.id), ["next-1"])
+        XCTAssertEqual(removedValues(in: shown), [], "No value of the removed wallet showed under Next: \(shown.items)")
+        XCTAssertEqual(manager.restoreHeight, nextRestoreHeight)
+        XCTAssertEqual(store.loadWallets().first { $0.id == next.id }?.restoreHeight, nextRestoreHeight,
+                       "Next keeps its own restore height")
+        manager.lock()
+    }
+
+    /// The same delete, but the open of "Removed" ends only after the second
+    /// switch has opened "Next". The late wallet stops and "Next" stays.
+    func testAnOpenThatEndsAfterTheNextWalletOpenedStopsItsWallet() async throws {
+        let (manager, removed, next) = try await managerUnlockedOnNext(removedIsViewOnly: false, running: SpyWallet())
+        let events = EventLog()
+        let opening = Gate()
+        let openEnds = Gate()
+        let removedWallet = removedSpy(events)
+        let nextWallet = nextSpy(events)
+        manager.openWalletForTesting = { id in
+            guard id == removed.id else {
+                events.add("open next")
+                return nextWallet
+            }
+            events.add("open removed")
+            opening.open()
+            await openEnds.wait()
+            return removedWallet
+        }
+
+        let first = try XCTUnwrap(manager.prepareSwitchToWallet(id: removed.id))
+        let switching = Task { try await manager.completeSwitchToWallet(target: first.target, persistPrevious: first.previous) }
+        await opening.wait()
+        manager.deleteWallet(id: removed.id)
+        try await waitUntil { manager.moneroWallet === nextWallet }
+        XCTAssertEqual(manager.primaryAddress, "address-of-next")
+        let shown = EventLog()
+        let watches = watch(manager, into: shown)
+        openEnds.open()
+        let result = await switching.result
+        await removedWalletSendsNews(removedWallet)
+        watches.forEach { $0.cancel() }
+
+        XCTAssertThrowsError(try result.get(), "The first switch lost its wallet")
+        XCTAssertEqual(events.items, ["open removed", "open next", "removed stop", "removed stopped"],
+                       "The removed wallet stops, and Next keeps running")
+        XCTAssertTrue(manager.moneroWallet === nextWallet, "Next stays the bound wallet")
+        XCTAssertTrue(manager.isUnlocked)
+        XCTAssertFalse(manager.isSwitchingWallet)
+        XCTAssertEqual(manager.activeWallet?.id, next.id)
+        XCTAssertEqual(manager.primaryAddress, "address-of-next")
+        XCTAssertEqual(manager.address, "address-of-next")
+        XCTAssertEqual(manager.balance, 3)
+        XCTAssertEqual(manager.transactions.map(\.id), ["next-1"])
+        XCTAssertEqual(removedValues(in: shown), [], "No value of the removed wallet showed under Next: \(shown.items)")
+        XCTAssertEqual(store.loadWallets().first { $0.id == next.id }?.restoreHeight, nextRestoreHeight,
+                       "Next keeps its own restore height")
+
+        // Next's own news still shows: its bindings are in place.
+        nextWallet.balance = 4
+        await mainQueueDrained()
+        XCTAssertEqual(manager.balance, 4)
+        manager.lock()
+    }
+
+    /// The delete lands before the first switch reads the keys of "Removed".
+    /// That switch opens no wallet. The wallet list stays shut for taps until
+    /// the second switch has opened "Next".
+    func testASwitchThatLostItsWalletLeavesTheListShutUntilTheNextWalletOpened() async throws {
+        let (manager, removed, next) = try await managerUnlockedOnNext(removedIsViewOnly: false, running: SpyWallet())
+        let events = EventLog()
+        let nextOpening = Gate()
+        let nextOpenEnds = Gate()
+        let nextWallet = nextSpy(events)
+        manager.openWalletForTesting = { id in
+            guard id == next.id else {
+                events.add("open removed")
+                return SpyWallet()
+            }
+            events.add("open next")
+            nextOpening.open()
+            await nextOpenEnds.wait()
+            return nextWallet
+        }
+
+        let first = try XCTUnwrap(manager.prepareSwitchToWallet(id: removed.id))
+        let switching = Task { try await manager.completeSwitchToWallet(target: first.target, persistPrevious: first.previous) }
+        manager.deleteWallet(id: removed.id)
+        let result = await switching.result
+        await nextOpening.wait()
+
+        XCTAssertThrowsError(try result.get(), "The first switch lost its wallet")
+        XCTAssertTrue(manager.isSwitchingWallet, "The second switch still opens Next")
+        XCTAssertNil(manager.moneroWallet)
+
+        nextOpenEnds.open()
+        try await waitUntil { manager.moneroWallet === nextWallet }
+
+        XCTAssertEqual(events.items, ["open next"], "The removed wallet never opens, and Next opens once")
+        XCTAssertFalse(manager.isSwitchingWallet)
+        XCTAssertTrue(manager.isUnlocked)
+        XCTAssertEqual(manager.activeWallet?.id, next.id)
+        XCTAssertEqual(manager.primaryAddress, "address-of-next")
+        manager.lock()
+    }
+
+    // MARK: Remove All during a wallet open (IK8-R)
+
+    /// Remove All on the lock screen lands while the unlock still opens the
+    /// wallet. The opened wallet stops. The app stays locked and shows no
+    /// value of the removed wallet behind the Welcome screen.
+    func testRemoveAllDuringAnOpenShowsNoWallet() async throws {
+        let manager = WalletManager()
+        try manager.addWallet(name: "Removed", mnemonic: manager.generatePolyseed(), pin: pin)
+        let events = EventLog()
+        let opening = Gate()
+        let openEnds = Gate()
+        let removedWallet = removedSpy(events)
+        manager.openWalletForTesting = { _ in
+            opening.open()
+            await openEnds.wait()
+            return removedWallet
+        }
+
+        let unlocking = Task { try await manager.unlock(pin: pin) }
+        await opening.wait()
+        manager.deleteAllWallets()
+        XCTAssertNil(manager.activeWallet)
+        let shown = EventLog()
+        let watches = watch(manager, into: shown)
+        openEnds.open()
+        let result = await unlocking.result
+        await removedWalletSendsNews(removedWallet)
+        watches.forEach { $0.cancel() }
+
+        XCTAssertThrowsError(try result.get(), "The unlock lost its wallet")
+        XCTAssertEqual(events.items, ["removed stop", "removed stopped"], "The removed wallet stops")
+        XCTAssertNil(manager.moneroWallet, "The removed wallet never binds")
+        XCTAssertFalse(manager.isUnlocked, "The app stays locked")
+        XCTAssertEqual(manager.primaryAddress, "")
+        XCTAssertEqual(removedValues(in: shown), [], "No value of the removed wallet showed: \(shown.items)")
+    }
+
+    // MARK: A wallet switch during the restart after a payment link (IK8-E)
+
+    /// A payment-link screen stopped the open wallet "Linked". The screen
+    /// closes and "Linked" starts again. The user taps "Tapped" in the
+    /// wallet list while it starts. The open of "Linked" ends before the
+    /// switch opens "Tapped".
+    func testASwitchDuringTheRestartAfterAPaymentLinkNeverShowsThePreviousWallet() async throws {
+        try await checkASwitchDuringTheRestart(restartEndsFirst: true)
+    }
+
+    /// The same tap, but the open of "Linked" ends only after the switch has
+    /// opened "Tapped". The late wallet stops and "Tapped" stays.
+    func testARestartThatEndsAfterTheSwitchStopsItsWallet() async throws {
+        try await checkASwitchDuringTheRestart(restartEndsFirst: false)
+    }
+
+    private func checkASwitchDuringTheRestart(restartEndsFirst: Bool) async throws {
+        let savedLogin = NodeCredentialStore.load(isTestnet: false)
+        defer { NodeCredentialStore.save(login: savedLogin.login, password: savedLogin.password, isTestnet: false) }
+        // No wallet is deleted here: "Removed" is the wallet the user taps,
+        // "Next" is the wallet with the payment link.
+        let (manager, tapped, _) = try await managerUnlockedOnNext(removedIsViewOnly: false, running: SpyWallet())
+        let wordsOfTapped = try words(of: tapped)
+        let suspended = await manager.suspendActiveWalletForEnvelope()
+        XCTAssertTrue(suspended)
+        let events = EventLog()
+        let restarting = Gate()
+        let restartEnds = Gate()
+        let linkedWallet = spy("linked", balance: 9, events)
+        let tappedWallet = spy("tapped", balance: 3, events)
+        var opens = 0
+        manager.openWalletForTesting = { _ in
+            opens += 1
+            guard opens == 1 else {
+                events.add("open tapped")
+                return tappedWallet
+            }
+            events.add("open linked")
+            restarting.open()
+            await restartEnds.wait()
+            return linkedWallet
+        }
+
+        let restart = Task { try await manager.resumeActiveWalletAfterEnvelope() }
+        await restarting.wait()
+        let tap = try XCTUnwrap(manager.prepareSwitchToWallet(id: tapped.id))
+        let screens = manager.walletSessionId
+        let shown = EventLog()
+        let watches = watch(manager, into: shown)
+        let switching = Task { try await manager.completeSwitchToWallet(target: tap.target, persistPrevious: tap.previous) }
+        if restartEndsFirst {
+            restartEnds.open()
+            _ = await restart.result
+            XCTAssertFalse(manager.moneroWallet === linkedWallet, "The previous wallet never binds")
+            XCTAssertTrue(manager.isSwitchingWallet, "The switch still runs")
+        }
+        try await switching.value
+        if !restartEndsFirst {
+            XCTAssertTrue(manager.moneroWallet === tappedWallet)
+            restartEnds.open()
+        }
+        let restarted = await restart.result
+        await sendsNews(linkedWallet, "linked")
+        watches.forEach { $0.cancel() }
+
+        XCTAssertNoThrow(try restarted.get(), "The restart ends with no error, so the app does not lock")
+        XCTAssertEqual(events.items, restartEndsFirst
+                       ? ["open linked", "linked stop", "linked stopped", "open tapped"]
+                       : ["open linked", "open tapped", "linked stop", "linked stopped"],
+                       "The previous wallet stops, and the tapped wallet opens once")
+        XCTAssertTrue(manager.moneroWallet === tappedWallet, "The tapped wallet is the bound wallet")
+        XCTAssertTrue(manager.isUnlocked)
+        XCTAssertFalse(manager.isSwitchingWallet)
+        XCTAssertEqual(manager.activeWallet?.id, tapped.id)
+        XCTAssertEqual(manager.primaryAddress, "address-of-tapped")
+        XCTAssertEqual(manager.address, "address-of-tapped")
+        XCTAssertEqual(manager.balance, 3)
+        XCTAssertEqual(manager.transactions.map(\.id), ["tapped-1"])
+        XCTAssertEqual(values(of: "linked", in: shown), [], "No value of the previous wallet showed under the tapped wallet: \(shown.items)")
+        XCTAssertEqual(manager.walletSessionId, screens, "The screens build once for the switch")
+        XCTAssertEqual(store.loadWallets().first { $0.id == tapped.id }?.restoreHeight, 0,
+                       "The tapped wallet keeps its own restore height")
+
+        // A node change restarts the tapped wallet from its own words.
+        let restartKeys = EventLog()
+        manager.openRestartedWalletForTesting = { keys in
+            restartKeys.add(keys == .seed(wordsOfTapped) ? "the words of tapped" : "other keys")
+            return tappedWallet
+        }
+        manager.setNode(url: "http://localhost:2")
+        await manager.restartTask?.value
+        XCTAssertEqual(restartKeys.items, ["the words of tapped"])
+        manager.lock()
+    }
+
+    // MARK: A restart just after Add Wallet (IK8-S)
+
+    /// Add Wallet saves the new wallet and makes it the open wallet about
+    /// 0.5 s before its unlock opens it. A node, login or proxy change in
+    /// that time restarts the open wallet. The restart never opens the
+    /// previous wallet's words under the new wallet.
+    func testARestartJustAfterAddWalletNeverOpensThePreviousWalletsWords() async throws {
+        let savedLogin = NodeCredentialStore.load(isTestnet: false)
+        defer { NodeCredentialStore.save(login: savedLogin.login, password: savedLogin.password, isTestnet: false) }
+        let events = EventLog()
+        let (manager, _, previous) = try await managerUnlockedOnNext(removedIsViewOnly: false, running: spy("previous", balance: 9, events))
+        let wordsOfPrevious = try words(of: previous)
+        try manager.addWallet(name: "New", mnemonic: manager.generatePolyseed(), pin: pin)
+        let new = try XCTUnwrap(manager.activeWallet)
+        XCTAssertNotEqual(new.id, previous.id)
+        let wordsOfNew = try words(of: new)
+        let restartKeys = EventLog()
+        let restarted = spy("previous", balance: 9, events)
+        manager.openRestartedWalletForTesting = { keys in
+            switch keys {
+            case .seed(wordsOfPrevious): restartKeys.add("the words of previous")
+            case .seed(wordsOfNew): restartKeys.add("the words of new")
+            default: restartKeys.add("other keys")
+            }
+            return restarted
+        }
+
+        manager.setNode(url: "http://localhost:2")
+        await manager.restartTask?.value
+
+        XCTAssertEqual(restartKeys.items, [], "No restart opens a wallet before the new wallet's unlock")
+        XCTAssertFalse(manager.moneroWallet === restarted)
+
+        // The unlock of the Add Wallet screen opens the new wallet. A node
+        // change then restarts it from its own words.
+        let newWallet = spy("new", balance: 3, events)
+        manager.openWalletForTesting = { _ in newWallet }
+        try await manager.unlock(pin: pin)
+        XCTAssertTrue(manager.moneroWallet === newWallet)
+        XCTAssertEqual(manager.primaryAddress, "address-of-new")
+        manager.setNode(url: "http://localhost:3")
+        await manager.restartTask?.value
+        XCTAssertEqual(restartKeys.items, ["the words of new"])
+        manager.lock()
+    }
+
+    // MARK: The live wallet's keys just after Add Wallet
+
+    /// Backup Seed's other formats and Export View Key read the live wallet.
+    /// From the save of Add Wallet to its unlock the live wallet is still
+    /// the previous wallet's. Its words and its view key show only for the
+    /// wallet it was opened for.
+    func testTheLiveWalletsKeysShowOnlyForItsOwnWallet() async throws {
+        let running = SpyWallet()
+        running.mainAddress = fundAddress
+        running.legacyWords = ["legacy", "of", "previous"]
+        running.polyseedWords = ["polyseed", "of", "previous"]
+        running.viewKey = String(repeating: "ab", count: 32)
+        let (manager, _, previous) = try await managerUnlockedOnNext(removedIsViewOnly: false, running: running)
+        XCTAssertEqual(manager.getLegacySeed(), ["legacy", "of", "previous"])
+        XCTAssertEqual(manager.getPolyseed(), ["polyseed", "of", "previous"])
+        XCTAssertEqual(manager.currentViewKey, running.viewKey)
+        XCTAssertEqual(manager.exportViewKeyData(expectedWalletId: previous.id)?.viewKey, running.viewKey)
+
+        try manager.addWallet(name: "New", mnemonic: manager.generatePolyseed(), pin: pin)
+        let new = try XCTUnwrap(manager.activeWallet)
+        XCTAssertTrue(manager.moneroWallet === running, "The previous wallet runs until the new wallet's unlock")
+
+        XCTAssertNil(manager.getLegacySeed(), "Backup Seed shows no words of the previous wallet for the new wallet")
+        XCTAssertNil(manager.getPolyseed(), "Backup Seed shows no words of the previous wallet for the new wallet")
+        XCTAssertNil(manager.currentViewKey, "No view key of the previous wallet for the new wallet")
+        XCTAssertNil(manager.exportViewKeyData(expectedWalletId: new.id)?.viewKey, "Export View Key gives no key of the previous wallet")
+
+        // The unlock of the Add Wallet screen opens the new wallet: its
+        // own keys show.
+        let newWallet = SpyWallet()
+        newWallet.mainAddress = fundAddress
+        newWallet.legacyWords = ["legacy", "of", "new"]
+        newWallet.viewKey = String(repeating: "cd", count: 32)
+        manager.openWalletForTesting = { _ in newWallet }
+        try await manager.unlock(pin: pin)
+        XCTAssertEqual(manager.getLegacySeed(), ["legacy", "of", "new"])
+        XCTAssertEqual(manager.exportViewKeyData(expectedWalletId: new.id)?.viewKey, newWallet.viewKey)
+        manager.lock()
     }
 }
 

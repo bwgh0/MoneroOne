@@ -997,6 +997,10 @@ private final class SpyWallet: MoneroWallet {
     override func refresh() {
         log("refresh")
     }
+
+    /// The main address this wallet reports. Empty, as with no kit.
+    var mainAddress = ""
+    override var primaryAddress: String { mainAddress }
 }
 
 /// The order of the steps a test watches.
@@ -1632,6 +1636,194 @@ final class KeyOnlyResetSyncTests: XCTestCase {
         XCTAssertTrue(manager.moneroWallet === old)
         XCTAssertEqual(manager.balance, 5)
         XCTAssertTrue(FileManager.default.fileExists(atPath: cache.path))
+    }
+}
+
+// MARK: - Reset Sync Data of a seed wallet during a switch or a lock
+
+/// Reset Sync Data of a seed wallet opens the wallet again in its own task.
+/// A wallet switch or a lock that comes in during that open holds: the wallet
+/// that opened stops and never shows under the next wallet or behind the
+/// lock. The wallets keep their seeds in the Keychain under the test PIN. No
+/// wallet2 runs.
+@MainActor
+final class SeedResetSyncTests: XCTestCase {
+
+    private let pin = "123456"
+    private let activeIdKey = "one.monero.walletStore.activeWalletId"
+    private let keychain = KeychainStorage()
+    private var savedSettings: SavedNodeSettings!
+    private var savedActiveId: String?
+    private var keychainWalletIds: [UUID] = []
+
+    override func setUp() async throws {
+        savedSettings = SavedNodeSettings()
+        savedActiveId = UserDefaults.standard.string(forKey: activeIdKey)
+        ["selectedNodeURL", "customNodes", "isTestnet"].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        UserDefaults.standard.set("http://localhost:1", forKey: "selectedNodeURL")
+    }
+
+    override func tearDown() async throws {
+        for id in keychainWalletIds {
+            keychain.deleteSeed(walletId: id)
+        }
+        UserDefaults.standard.set(savedActiveId, forKey: activeIdKey)
+        savedSettings.restore()
+    }
+
+    /// A seed wallet whose seed is in the Keychain under the test PIN.
+    private func seedWallet(_ name: String) throws -> WalletInfo {
+        let info = WalletInfo(id: UUID(), name: name, source: .seed(.polyseed), createdAt: Date(), restoreHeight: 3_412_345,
+                              syncResetCount: 0, userCreatedSubaddressIndices: [], cachedPrimaryAddress: nil, cachedBalance: nil)
+        keychainWalletIds.append(info.id)
+        try keychain.saveSeed("\(name) seed words", pin: pin, walletId: info.id)
+        return info
+    }
+
+    /// Lets the main queue run what it holds, as `receive(on:)` sends there.
+    private func mainQueueDrained() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
+    /// Waits until `done` holds, 2 s at most.
+    private func waitUntil(_ done: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !done() {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        await mainQueueDrained()
+    }
+
+    /// A manager that the PIN unlocked on seed wallet A (wallet `running` is
+    /// open), with a second seed wallet B in the list.
+    private func managerUnlockedOnA(_ running: SpyWallet) async throws -> (WalletManager, WalletInfo, WalletInfo) {
+        let a = try seedWallet("A")
+        let b = try seedWallet("B")
+        let manager = WalletManager()
+        manager.wallets = [a, b]
+        manager.activeWallet = a
+        manager.openWalletForTesting = { _ in running }
+        try await manager.unlock(pin: pin)
+        XCTAssertTrue(manager.moneroWallet === running)
+        return (manager, a, b)
+    }
+
+    /// The reset with no switch and no lock: the wallet that opened shows.
+    func testAResetBindsTheWalletItOpened() async throws {
+        let running = SpyWallet()
+        running.mainAddress = "address-of-A"
+        let (manager, a, _) = try await managerUnlockedOnA(running)
+        let reset = SpyWallet()
+        reset.mainAddress = "address-of-A"
+        var openedFor: UUID?
+        manager.openWalletForTesting = { id in
+            openedFor = id
+            return reset
+        }
+
+        manager.resetSyncData()
+        try await waitUntil { manager.moneroWallet != nil }
+
+        XCTAssertEqual(openedFor, a.id)
+        XCTAssertTrue(manager.moneroWallet === reset)
+        XCTAssertEqual(manager.activeWallet?.id, a.id)
+        XCTAssertEqual(manager.activeWallet?.syncResetCount, 1)
+        XCTAssertEqual(manager.primaryAddress, "address-of-A")
+    }
+
+    /// A switch to wallet B lands while the reset of wallet A opens A again.
+    /// A's wallet stops. Receive never shows A's address under B's name, and
+    /// B's own open shows B.
+    func testASwitchDuringAResetOpenNeverShowsTheResetWalletUnderTheNextWallet() async throws {
+        let (manager, a, b) = try await managerUnlockedOnA(SpyWallet())
+        let events = EventLog()
+        let opening = Gate()
+        let openEnds = Gate()
+        let reset = SpyWallet()
+        reset.mainAddress = "address-of-A"
+        reset.address = "address-of-A"
+        reset.balance = 9
+        reset.log = { events.add("reset \($0)") }
+        let next = SpyWallet()
+        next.mainAddress = "address-of-B"
+        manager.openWalletForTesting = { id in
+            guard id == a.id else {
+                events.add("open B")
+                return next
+            }
+            events.add("open A")
+            opening.open()
+            await openEnds.wait()
+            return reset
+        }
+
+        manager.resetSyncData()
+        await opening.wait()
+        XCTAssertNotNil(manager.prepareSwitchToWallet(id: b.id))
+        openEnds.open()
+        try await waitUntil { events.items.contains("reset stopped") || manager.moneroWallet != nil }
+
+        XCTAssertNil(manager.moneroWallet, "A's wallet never binds under B")
+        XCTAssertEqual(events.items, ["open A", "reset stop", "reset stopped"], "A's wallet stops")
+        XCTAssertEqual(manager.activeWallet?.id, b.id)
+        XCTAssertNotEqual(manager.primaryAddress, "address-of-A", "Receive never shows A's address under B")
+        XCTAssertNotEqual(manager.address, "address-of-A")
+        XCTAssertEqual(manager.balance, 0, "B never shows A's balance")
+        XCTAssertEqual(manager.wallets.first { $0.id == b.id }?.restoreHeight, b.restoreHeight)
+
+        try await manager.completeSwitchToWallet(target: b)
+        await mainQueueDrained()
+
+        XCTAssertEqual(events.items, ["open A", "reset stop", "reset stopped", "open B"])
+        XCTAssertTrue(manager.moneroWallet === next, "The switch opens B")
+        XCTAssertEqual(manager.primaryAddress, "address-of-B")
+    }
+
+    /// The app locks while the reset opens the wallet again. The wallet stops
+    /// and the app stays locked. The next unlock waits for that stop and
+    /// opens the wallet once.
+    func testALockDuringAResetOpenStopsTheWalletThatOpened() async throws {
+        let (manager, a, _) = try await managerUnlockedOnA(SpyWallet())
+        let events = EventLog()
+        let opening = Gate()
+        let openEnds = Gate()
+        let stopEnds = Gate()
+        let reset = SpyWallet()
+        reset.mainAddress = "address-of-A"
+        reset.stopGate = stopEnds
+        reset.log = { events.add("reset \($0)") }
+        let second = SpyWallet()
+        second.mainAddress = "address-of-A"
+        manager.openWalletForTesting = { id in
+            XCTAssertEqual(id, a.id)
+            events.add("open")
+            guard events.items.filter({ $0 == "open" }).count == 1 else { return second }
+            opening.open()
+            await openEnds.wait()
+            return reset
+        }
+
+        manager.resetSyncData()
+        await opening.wait()
+        manager.lock()
+        openEnds.open()
+        try await waitUntil { events.items.contains("reset stop") || manager.moneroWallet != nil }
+
+        XCTAssertNil(manager.moneroWallet, "The wallet that opened does not run behind the lock")
+        XCTAssertFalse(manager.isUnlocked)
+        XCTAssertEqual(manager.primaryAddress, "")
+
+        // The PIN comes in while that wallet still stops.
+        let unlocking = Task { try await manager.unlock(pin: self.pin) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(events.items, ["open", "reset stop"], "The unlock waits while the reset wallet stops")
+        stopEnds.open()
+        try await unlocking.value
+
+        XCTAssertEqual(events.items, ["open", "reset stop", "reset stopped", "open"])
+        XCTAssertTrue(manager.isUnlocked)
+        XCTAssertTrue(manager.moneroWallet === second, "The unlock opens the wallet once")
+        XCTAssertEqual(manager.activeWallet?.syncResetCount, 1, "The reset holds: the next open scans again")
+        XCTAssertEqual(manager.primaryAddress, "address-of-A")
     }
 }
 

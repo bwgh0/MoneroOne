@@ -4354,15 +4354,43 @@ class WalletManager: ObservableObject {
         let walletRestoreHeight = info.restoreHeight
         let resetSuffix = "\(info.syncResetCount)"
         let netType = networkType
+        let walletId = info.id
+        let resetLockCount = lockCount
+        #if DEBUG
+        let openForTesting = openWalletForTesting
+        #else
+        let openForTesting: (@MainActor (UUID?) async throws -> MoneroWallet)? = nil
+        #endif
 
-        // Create new wallet — Kit init runs off main via async create()
+        // Create new wallet — Kit init runs off main via async create().
+        // The open counts as in flight: an unlock after a lock waits until
+        // this task has stopped the wallet it opened.
+        beginOpen()
         Task {
+            defer { self.endOpen() }
             do {
-                let wallet = MoneroWallet()
-                try await wallet.create(seed: seed, restoreHeight: walletRestoreHeight, resetSuffix: resetSuffix, networkType: netType)
+                let wallet: MoneroWallet
+                if let openForTesting {
+                    wallet = try await openForTesting(walletId)
+                } else {
+                    wallet = MoneroWallet()
+                    try await wallet.create(seed: seed, restoreHeight: walletRestoreHeight, resetSuffix: resetSuffix, networkType: netType)
+                }
+                // A lock or a wallet switch came in while the wallet opened,
+                // or another open already shows a wallet. Stop this one
+                // before it shows: it must not run behind the lock, and its
+                // address, balance and restore height must not show or be
+                // saved under the next wallet.
+                guard self.isUnlocked, self.lockCount == resetLockCount,
+                      self.activeWallet?.id == walletId, self.moneroWallet == nil else {
+                    DiagnosticLog.shared.log("Lock or wallet switch during Reset Sync Data: stopped the new wallet")
+                    await wallet.stopAsync()
+                    return
+                }
                 self.moneroWallet = wallet
                 self.bindToWallet(wallet)
             } catch {
+                guard self.lockCount == resetLockCount, self.activeWallet?.id == walletId else { return }
                 self.syncState = .error(String(localized: "Failed to restart wallet: \(error.localizedDescription)"))
             }
         }

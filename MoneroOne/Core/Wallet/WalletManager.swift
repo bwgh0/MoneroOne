@@ -4945,6 +4945,9 @@ class WalletManager: ObservableObject {
         walletStore.removeWallet(id: id)
         wallets = walletStore.loadWallets()
         walletsNeedingRestore.remove(id)
+        // A Change PIN that no launch could finish has no wallet left (as
+        // in Remove All, also when Remove All was cut off after its deletes).
+        if wallets.isEmpty { keychain.discardPinChange() }
         if isDeletingActive {
             removeWalletFromWidgets()
         }

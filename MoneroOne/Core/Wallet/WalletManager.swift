@@ -276,6 +276,34 @@ class WalletManager: ObservableObject {
     /// The sheet's Cancel: the session stops at its next step.
     private var hardwareSessionCancelled = false
     private var hardwareSessionRun: Task<Void, Never>?
+    /// The running session's send reached the broadcast step: the Trezor
+    /// signed, and the node gets the transaction. From here the send goes
+    /// on whatever the sheet does. False from the start of the next session.
+    private var hardwareSendReachedBroadcast = false
+
+    /// A send that reached the broadcast step still runs. Its sheet offers
+    /// no Cancel, and Send waits for its result (`waitForHardwareSession`).
+    var hardwareSendInFlight: Bool {
+        Self.hardwareSendInFlight(running: hardwareSessionRunning, reachedBroadcast: hardwareSendReachedBroadcast)
+    }
+
+    nonisolated static func hardwareSendInFlight(running: Bool, reachedBroadcast: Bool) -> Bool {
+        running && reachedBroadcast
+    }
+
+    /// Returns when the running hardware session has ended, with its
+    /// outcome in `lastHardwareSessionOutcome`. At once with no session.
+    func waitForHardwareSession() async {
+        await hardwareSessionRun?.value
+    }
+
+    /// The outcome when the view wallet does not start again at the end of
+    /// a session. A send that went out before it stays a sent transaction:
+    /// read as a failure, it would offer a second send of the same payment.
+    nonisolated static func outcomeAfterViewRestoreFailure(sentTxId: String?, amount: Decimal?, message: String) -> HardwareSessionOutcome {
+        if let sentTxId { return .sentTransaction(txId: sentTxId, amount: amount) }
+        return .failed(message: message)
+    }
 
     /// What a new hardware session does, given the one before it.
     enum HardwareSessionStart: Equatable {
@@ -495,6 +523,7 @@ class WalletManager: ObservableObject {
 
         hardwareSessionRunning = true
         hardwareSessionCancelled = false
+        hardwareSendReachedBroadcast = false
         // Its own task: the sheet's task ending cannot cut a send or the
         // view wallet's restart short.
         let run = Task { @MainActor in
@@ -515,6 +544,7 @@ class WalletManager: ObservableObject {
         defer {
             hardwareSessionRunning = false
             hardwareSessionCancelled = false
+            hardwareSendReachedBroadcast = false
             hardwareSessionRun = nil
             EnvelopeRuntime.shared.endHardwareSession()
         }
@@ -785,7 +815,14 @@ class WalletManager: ObservableObject {
             TrezorLog.log("[Session] app locked during the session; VIEW opens at the next unlock")
         } catch {
             TrezorLog.log("[Session] VIEW restore FAILED: %@", error.localizedDescription)
-            hardwareSessionState = .failed(message: String(localized: "Couldn't restore view-only wallet — relaunch the app."))
+            let message = String(localized: "Couldn't restore view-only wallet — relaunch the app.")
+            // The send, if any, went out before this failure. The outcome
+            // says so: the sheet then offers no Try Again, and Send shows
+            // Sent, not Review with Confirm live.
+            lastHardwareSessionOutcome = Self.outcomeAfterViewRestoreFailure(
+                sentTxId: sentTxId, amount: hardwareSentAmount, message: message)
+            if let sentTxId { onSent?(sentTxId) }
+            hardwareSessionState = .failed(message: message)
             return
         }
 
@@ -957,7 +994,11 @@ class WalletManager: ObservableObject {
             // Cancel while the Trezor signed: nothing goes out.
             if self?.hardwareSessionCancelled == true { throw CancellationError() }
             try await linkStep?(prepared)
+            // The same for a Cancel during the link's step. This is the
+            // last point where Cancel stops the send.
+            if self?.hardwareSessionCancelled == true { throw CancellationError() }
             self?.hardwareSentAmount = SendReviewFee.xmr(prepared.amount)
+            self?.hardwareSendReachedBroadcast = true
             self?.hardwareSessionState = .broadcasting
         }
     }

@@ -313,6 +313,46 @@ struct SendFlowView: View {
     }
 
     private func handleHardwareSheetDismiss() {
+        // The sheet closed while a send that reached the broadcast step
+        // still runs: the transaction goes out whatever the sheet did. Wait
+        // for the result on the Sending step. Review, with Confirm live,
+        // could pay twice.
+        guard walletManager.hardwareSendInFlight else {
+            finishHardwareSheetDismiss(sendWasInFlight: false)
+            return
+        }
+        Task { @MainActor in
+            await walletManager.waitForHardwareSession()
+            finishHardwareSheetDismiss(sendWasInFlight: true)
+        }
+    }
+
+    /// What Send shows once the hardware sheet is closed and its session
+    /// has ended.
+    enum HardwareSheetResult: Equatable {
+        case sent(txId: String, paid: Decimal?)
+        /// The send may have gone out: "Transaction Status Unknown", no retry.
+        case statusUnknown
+        /// Nothing went out: back to Review.
+        case review
+    }
+
+    /// `sendWasInFlight`: the sheet closed while a send that reached the
+    /// broadcast step still ran. With no clear result such a send counts as
+    /// in doubt, never as "nothing went out". (A payment link has its own
+    /// branches in `finishHardwareSheetDismiss`.)
+    nonisolated static func hardwareSheetResult(outcome: WalletManager.HardwareSessionOutcome?, sendWasInFlight: Bool) -> HardwareSheetResult {
+        switch outcome {
+        case .sentTransaction(let txId, let paid):
+            return .sent(txId: txId, paid: paid)
+        case .failed(_, let mayHaveSent):
+            return mayHaveSent ? .statusUnknown : .review
+        case .syncedOnly, .none:
+            return sendWasInFlight ? .statusUnknown : .review
+        }
+    }
+
+    private func finishHardwareSheetDismiss(sendWasInFlight: Bool) {
         let outcome = walletManager.lastHardwareSessionOutcome
         walletManager.pendingBroadcastStep = nil
         // Before the refresh, so the new row shows with its name.
@@ -380,6 +420,12 @@ struct SendFlowView: View {
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
                             phase = .error(message: PaymentLinkFunder.unconfirmedMessage)
                         }
+                        return
+                    }
+                    // A send that reached the broadcast step ended with no
+                    // result: it may have gone out.
+                    if Self.hardwareSheetResult(outcome: outcome, sendWasInFlight: sendWasInFlight) == .statusUnknown {
+                        showStatusUnknown()
                         return
                     }
                     // No send ran — the user cancelled or dismissed the sheet

@@ -360,14 +360,14 @@ struct HardwareSessionSheet: View {
                     .padding(.vertical, 16)
             }
             .glassButtonStyle()
-        case .failed where !offersTryAgain || failureMayHaveSent:
-            // A payment link's funding has one attempt, and a send that may
-            // have reached the network could pay twice: no Try Again.
+        case .failed where !failureOffersTryAgain:
+            // A payment link's funding has one attempt, and a send that
+            // reached the network, or may have, could pay twice: no Try Again.
             Button {
                 walletManager.resetHardwareSessionState()
                 dismiss()
             } label: {
-                Text(failureMayHaveSent ? String(localized: "Close") : String(localized: "Cancel"))
+                Text(failureMayHaveSent || failureCameAfterSend ? String(localized: "Close") : String(localized: "Cancel"))
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity)
@@ -404,6 +404,10 @@ struct HardwareSessionSheet: View {
                 .glassButtonStyle()
             }
         default:
+            // Once the Trezor signed, the send goes out whatever the sheet
+            // does: no Cancel then, as on the software Sending step. The
+            // button keeps its place so the sheet does not jump.
+            let offersCancel = Self.offersCancel(state: walletManager.hardwareSessionState)
             Button(role: .cancel) {
                 cancelAndDismiss()
             } label: {
@@ -413,6 +417,21 @@ struct HardwareSessionSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
+            .opacity(offersCancel ? 1 : 0)
+            .disabled(!offersCancel)
+            .accessibilityHidden(!offersCancel)
+        }
+    }
+
+    /// Cancel can still stop the session: every running state before the
+    /// broadcast. In `.broadcasting` the node gets the transaction, and in
+    /// `.tearingDown` the session already ends.
+    nonisolated static func offersCancel(state: WalletManager.HardwareSessionState) -> Bool {
+        switch state {
+        case .idle, .connecting, .openingFull, .syncingFull, .syncingKeyImages, .signing:
+            return true
+        case .broadcasting, .tearingDown, .complete, .failed:
+            return false
         }
     }
 
@@ -426,8 +445,29 @@ struct HardwareSessionSheet: View {
         return false
     }
 
-    private var offersTryAgain: Bool {
-        Self.offersTryAgain(intent: intent, linkFundingAddress: walletManager.pendingBroadcastStep?.address)
+    /// The run failed after its send went out (the view wallet did not
+    /// start again).
+    private var failureCameAfterSend: Bool {
+        Self.failureCameAfterSend(walletManager.lastHardwareSessionOutcome)
+    }
+
+    nonisolated static func failureCameAfterSend(_ outcome: WalletManager.HardwareSessionOutcome?) -> Bool {
+        if case .sentTransaction = outcome { return true }
+        return false
+    }
+
+    private var failureOffersTryAgain: Bool {
+        Self.failureOffersTryAgain(outcome: walletManager.lastHardwareSessionOutcome, intent: intent,
+                                   linkFundingAddress: walletManager.pendingBroadcastStep?.address)
+    }
+
+    /// A failed run offers Try Again only when a second run cannot pay
+    /// twice: the send did not go out, it is not in doubt, and it is not a
+    /// payment link's one funding attempt.
+    nonisolated static func failureOffersTryAgain(outcome: WalletManager.HardwareSessionOutcome?, intent: Intent,
+                                                  linkFundingAddress: String?) -> Bool {
+        offersTryAgain(intent: intent, linkFundingAddress: linkFundingAddress)
+            && !failureMayHaveSent(outcome) && !failureCameAfterSend(outcome)
     }
 
     /// A failed run offers Try Again, except for a payment link's funding
@@ -518,6 +558,9 @@ struct HardwareSessionSheet: View {
     }
 
     private func cancelAndDismiss() {
+        // A tap that lands as the broadcast starts, before the button is
+        // gone: too late to cancel, so the sheet stays for the result.
+        guard Self.offersCancel(state: walletManager.hardwareSessionState) else { return }
         // Stops the session itself, not only the sheet: FULL stops and the
         // view wallet starts again.
         walletManager.cancelHardwareSession()

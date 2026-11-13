@@ -206,3 +206,99 @@ final class LaunchBeforeFirstUnlockTests: XCTestCase {
         XCTAssertTrue(ProtectedData.shared.isAvailable)
     }
 }
+
+/// IG1 + IG2. Once the Trezor signed, the send goes out whatever the sheet
+/// does. Cancel is gone from that point, Send waits for the result, and a
+/// failure after the send never offers a second send of the same payment.
+final class HardwareSendAfterSigningTests: XCTestCase {
+    private typealias Sheet = HardwareSessionSheet
+    private typealias Manager = WalletManager
+
+    private let sent = WalletManager.HardwareSessionOutcome.sentTransaction(txId: "abc", amount: 2)
+    private let send = HardwareSessionSheet.Intent.send(to: "recipient", amount: 1, memo: nil)
+
+    // MARK: - IG1 A: the sheet
+
+    func testNoCancelOnceTheBroadcastStarts() {
+        let before: [Manager.HardwareSessionState] = [
+            .idle, .connecting, .openingFull, .syncingFull(progress: 0.5, blocksRemaining: 3), .syncingKeyImages, .signing,
+        ]
+        for state in before {
+            XCTAssertTrue(Sheet.offersCancel(state: state), "\(state): Cancel still stops the session")
+        }
+        XCTAssertFalse(Sheet.offersCancel(state: .broadcasting), "the node gets the transaction")
+        XCTAssertFalse(Sheet.offersCancel(state: .tearingDown), "the session already ends")
+    }
+
+    // MARK: - IG1 B: Send after the sheet closed
+
+    func testASendInFlightIsARunningSessionPastTheBroadcastStep() {
+        XCTAssertTrue(Manager.hardwareSendInFlight(running: true, reachedBroadcast: true))
+        XCTAssertFalse(Manager.hardwareSendInFlight(running: true, reachedBroadcast: false), "a Cancel before the broadcast sends nothing")
+        XCTAssertFalse(Manager.hardwareSendInFlight(running: false, reachedBroadcast: true))
+        XCTAssertFalse(Manager.hardwareSendInFlight(running: false, reachedBroadcast: false))
+    }
+
+    @MainActor
+    func testANewManagerHasNoSendInFlight() async {
+        let manager = WalletManager()
+        XCTAssertFalse(manager.hardwareSendInFlight)
+        // With no session the wait returns at once.
+        await manager.waitForHardwareSession()
+    }
+
+    /// The sheet closed while the send still ran. Send shows Sent or
+    /// "Transaction Status Unknown", never Review with Confirm live.
+    func testALateSheetCloseNeverGoesBackToReviewWhileTheSendIsInDoubt() {
+        typealias Result = SendFlowView.HardwareSheetResult
+        func result(_ outcome: Manager.HardwareSessionOutcome?) -> Result {
+            SendFlowView.hardwareSheetResult(outcome: outcome, sendWasInFlight: true)
+        }
+        XCTAssertEqual(result(sent), .sent(txId: "abc", paid: 2))
+        XCTAssertEqual(result(nil), .statusUnknown, "no result after the broadcast step: it may have gone out")
+        XCTAssertEqual(result(.syncedOnly), .statusUnknown)
+        XCTAssertEqual(result(.failed(message: "m", mayHaveSent: true)), .statusUnknown)
+        // The node refused the transaction: nothing went out, a new send is safe.
+        XCTAssertEqual(result(.failed(message: "m", mayHaveSent: false)), .review)
+    }
+
+    /// A Cancel before the broadcast step is as before: nothing went out.
+    func testAnEarlySheetCloseStillGoesBackToReview() {
+        func result(_ outcome: Manager.HardwareSessionOutcome?) -> SendFlowView.HardwareSheetResult {
+            SendFlowView.hardwareSheetResult(outcome: outcome, sendWasInFlight: false)
+        }
+        XCTAssertEqual(result(nil), .review)
+        XCTAssertEqual(result(.syncedOnly), .review)
+        XCTAssertEqual(result(.failed(message: "m", mayHaveSent: false)), .review)
+        XCTAssertEqual(result(.failed(message: "m", mayHaveSent: true)), .statusUnknown)
+        XCTAssertEqual(result(sent), .sent(txId: "abc", paid: 2))
+    }
+
+    // MARK: - IG2: the view wallet does not start again after the send
+
+    func testAFailureAfterTheSendKeepsTheSentOutcome() {
+        XCTAssertEqual(Manager.outcomeAfterViewRestoreFailure(sentTxId: "abc", amount: 2, message: "m"), sent)
+        XCTAssertEqual(Manager.outcomeAfterViewRestoreFailure(sentTxId: nil, amount: nil, message: "m"),
+                       .failed(message: "m", mayHaveSent: false), "a sync-only run sent nothing")
+    }
+
+    func testNoTryAgainAfterASendThatWentOut() {
+        XCTAssertTrue(Sheet.failureCameAfterSend(sent))
+        XCTAssertFalse(Sheet.failureOffersTryAgain(outcome: sent, intent: send, linkFundingAddress: nil))
+        XCTAssertFalse(Sheet.failureOffersTryAgain(outcome: sent, intent: .sendAll(to: "recipient", memo: nil), linkFundingAddress: nil))
+        // Send then shows Sent, not Review.
+        XCTAssertEqual(SendFlowView.hardwareSheetResult(outcome: sent, sendWasInFlight: false), .sent(txId: "abc", paid: 2))
+    }
+
+    /// The other failures keep their buttons.
+    func testTryAgainIsAsBeforeForTheOtherFailures() {
+        let nothingSent = Manager.HardwareSessionOutcome.failed(message: "m", mayHaveSent: false)
+        XCTAssertFalse(Sheet.failureCameAfterSend(nothingSent))
+        XCTAssertFalse(Sheet.failureCameAfterSend(nil))
+        XCTAssertTrue(Sheet.failureOffersTryAgain(outcome: nothingSent, intent: send, linkFundingAddress: nil))
+        XCTAssertTrue(Sheet.failureOffersTryAgain(outcome: nil, intent: .syncSentTransactions, linkFundingAddress: nil))
+        XCTAssertFalse(Sheet.failureOffersTryAgain(outcome: .failed(message: "m", mayHaveSent: true), intent: send, linkFundingAddress: nil))
+        XCTAssertFalse(Sheet.failureOffersTryAgain(outcome: nothingSent, intent: send, linkFundingAddress: "recipient"),
+                       "a payment link's funding has one attempt")
+    }
+}

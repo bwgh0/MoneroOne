@@ -158,6 +158,7 @@
 		F96859B54E738595BB0571EC /* PriceServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09E290A77E7326FFF43ABAB1 /* PriceServiceTests.swift */; };
 		761D4B62BC2444DDB2ED62F1 /* PriceHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED5463772B74881993C2E47 /* PriceHistoryTests.swift */; };
 		CAC4E1D0000000000000A11Y /* VoiceOverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAC4E1D0000000000000A12Y /* VoiceOverTests.swift */; };
+		5EEDCA97000000000000B001 /* SeedCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EEDCA97000000000000F001 /* SeedCaptureTests.swift */; };
 		FB5F8533851FF83B35C4E6A6 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E494E802F7171F1946F2FA45 /* QRScannerView.swift */; };
 		FDAEF5EEB1E15AA0EDA74B6F /* QRCodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF818FE69F2EC0B444D26754 /* QRCodeView.swift */; };
 		EC5D96E32861227FBA35A5F6 /* QRStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D6A631B6843E9F2958883E1 /* QRStyle.swift */; };
@@ -319,6 +320,7 @@
 		09E290A77E7326FFF43ABAB1 /* PriceServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceServiceTests.swift; sourceTree = "<group>"; };
 		9ED5463772B74881993C2E47 /* PriceHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PriceHistoryTests.swift; sourceTree = "<group>"; };
 		CAC4E1D0000000000000A12Y /* VoiceOverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOverTests.swift; sourceTree = "<group>"; };
+		5EEDCA97000000000000F001 /* SeedCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedCaptureTests.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002A0000001 /* HapticFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticFeedback.swift; sourceTree = "<group>"; };
 		A1B2C3D400000002A000000B /* SoundFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundFeedback.swift; sourceTree = "<group>"; };
 		7E71E0000000000000000001 /* ReviewPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPrompt.swift; sourceTree = "<group>"; };
@@ -578,6 +580,7 @@
 				09E290A77E7326FFF43ABAB1 /* PriceServiceTests.swift */,
 				9ED5463772B74881993C2E47 /* PriceHistoryTests.swift */,
 				CAC4E1D0000000000000A12Y /* VoiceOverTests.swift */,
+				5EEDCA97000000000000F001 /* SeedCaptureTests.swift */,
 				C28AE04350FBA393B5C0220F /* SecurityAuditTests.swift */,
 				A1B2C3D4E5F60002DEADBEEF /* SecurityAuditFixTests.swift */,
 				REGR3SS10NT3STS00000002 /* RegressionTests.swift */,
@@ -1236,6 +1239,7 @@ D4CA1886455E66B7BC4DD4A0 /* AmountFormattingTests.swift in Sources */,
 				F96859B54E738595BB0571EC /* PriceServiceTests.swift in Sources */,
 				761D4B62BC2444DDB2ED62F1 /* PriceHistoryTests.swift in Sources */,
 				CAC4E1D0000000000000A11Y /* VoiceOverTests.swift in Sources */,
+				5EEDCA97000000000000B001 /* SeedCaptureTests.swift in Sources */,
 				282C36ABD1B88FEEFDF153A6 /* SecurityAuditTests.swift in Sources */,
 				A1B2C3D4E5F60001DEADBEEF /* SecurityAuditFixTests.swift in Sources */,
 				REGR3SS10NT3STS00000001 /* RegressionTests.swift in Sources */,

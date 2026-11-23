@@ -21,6 +21,7 @@ struct SeedPhraseEntryView: View {
             let spoken = [status.text, status.detail].compactMap { $0 }.joined(separator: ", ")
             AccessibilityNotification.Announcement(spoken).post()
         }
+        .seedScreenshotWarning(isActive: model.words.contains { !$0.isEmpty })
     }
 
     // MARK: - Word count and Paste

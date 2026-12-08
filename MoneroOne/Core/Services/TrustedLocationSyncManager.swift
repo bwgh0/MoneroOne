@@ -43,8 +43,8 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
     /// until the user opened the app again. Created in the foreground.
     private var backgroundSession: BackgroundActivitySession?
 
-    /// The session object made at launch (`resumeBackgroundSessionAtLaunch`).
-    private var launchSession: BackgroundActivitySession?
+    /// The session objects made at launch (`resumeBackgroundSessionAtLaunch`).
+    private var launchSessions: [BackgroundActivitySession] = []
     private let makeSession: () -> BackgroundActivitySession
 
     /// One "sync end" line in the diagnostic log per background sync.
@@ -75,32 +75,38 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
         self.isEnabled = isEnabled
     }
 
-    /// Takes over the background session that the last run of the app left
-    /// running. Call it once, at launch, before any scene.
+    /// Takes over the background sessions that earlier runs of the app left
+    /// running, and ends them. Call it once, at launch, before any scene.
     ///
-    /// iOS keeps a session active after the app stops running (an update,
-    /// a kill): locationd parks it, and the blue location indicator stays
-    /// with no app running. The next session object the app makes takes the
-    /// parked session over; ending that object ends it.
+    /// Simulator, locationd log: a session that is active when the app
+    /// stops running (an update, a kill) is parked, and the blue location
+    /// indicator stays with no app running. Each new session object takes
+    /// over one parked session; ending the object ends it. locationd itself
+    /// ends the rest only after about 5 seconds of the app running; when
+    /// the app is suspended sooner, it cancels that. So parked sessions can
+    /// add up, and the indicator stays after Trusted Locations is switched
+    /// off (iPhone Duo, 1.1.1 (14)).
     ///
-    /// While Trusted Locations is off, the object ends after `endDelay`.
-    /// Ended at once, it never reached locationd, and the parked session
-    /// stayed (simulator, locationd log).
-    func resumeBackgroundSessionAtLaunch(endDelay: TimeInterval = 2) {
+    /// The objects end after `endDelay`, all but one while Trusted
+    /// Locations is on (stopLocationSync ends that one). Ended at once, an
+    /// object never reached locationd.
+    func resumeBackgroundSessionAtLaunch(count: Int = 4, endDelay: TimeInterval = 2) {
         // The pool: this runs in App.init, before the main run loop. There
         // an autoreleased session object lived as long as the process, so
-        // invalidate() did not end its session (iPhone Duo, 1.1.1 (14): the
-        // indicator stayed after Trusted Locations was switched off).
+        // invalidate() did not end its session.
         autoreleasepool {
-            launchSession = makeSession()
+            launchSessions = (0..<count).map { _ in makeSession() }
         }
-        guard !isEnabled else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + endDelay) { [weak self] in
-            // Switched on in the meantime: stopLocationSync ends it later.
-            guard let self, !self.isEnabled, let session = self.launchSession else { return }
-            session.invalidate()
-            self.launchSession = nil
-            DiagnosticLog.shared.log("Trusted Locations: off, launch session ended")
+            guard let self, !self.launchSessions.isEmpty else { return }
+            let kept = self.isEnabled ? 1 : 0
+            for session in self.launchSessions.dropFirst(kept) {
+                session.invalidate()
+            }
+            self.launchSessions = Array(self.launchSessions.prefix(kept))
+            if kept == 0 {
+                DiagnosticLog.shared.log("Trusted Locations: off, launch sessions ended")
+            }
         }
     }
 
@@ -200,8 +206,8 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
         locationManager = nil
         backgroundSession?.invalidate()
         backgroundSession = nil
-        launchSession?.invalidate()
-        launchSession = nil
+        launchSessions.forEach { $0.invalidate() }
+        launchSessions = []
         isSyncing = false
         DiagnosticLog.shared.log("Trusted Locations: stopped")
     }

@@ -1248,37 +1248,47 @@ final class TrustedLocationBackgroundSyncTests: XCTestCase {
     }
 
     // iPhone Duo, 1.1.1 (14): the blue location indicator stayed after
-    // Trusted Locations was switched off. A session that an earlier run
-    // left running was never taken over, so nothing could end it.
+    // Trusted Locations was switched off. Sessions that earlier runs left
+    // running were never taken over, so nothing could end them.
 
-    func testLaunchWithTrustedLocationsOffEndsALeftoverSessionSoon() {
-        let session = FakeBackgroundSession()
-        let manager = TrustedLocationSyncManager(isEnabled: false, makeSession: { session })
-        manager.resumeBackgroundSessionAtLaunch(endDelay: 0.1)
-        // Ended at once, the object never reached locationd.
-        XCTAssertEqual(session.invalidations, 0, "not at once")
+    func testLaunchWithTrustedLocationsOffEndsEveryLaunchSessionSoon() {
+        let factory = FakeSessionFactory()
+        let manager = TrustedLocationSyncManager(isEnabled: false, makeSession: factory.make)
+        manager.resumeBackgroundSessionAtLaunch(count: 3, endDelay: 0.1)
+        XCTAssertEqual(factory.made.count, 3, "one object per parked session")
+        // Ended at once, an object never reached locationd.
+        XCTAssertEqual(factory.made.map(\.invalidations), [0, 0, 0], "not at once")
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertEqual(session.invalidations, 1, "ended after the delay")
+        XCTAssertEqual(factory.made.map(\.invalidations), [1, 1, 1], "all ended after the delay")
     }
 
-    func testSwitchedOnBeforeTheDelayKeepsTheLaunchSession() {
-        let session = FakeBackgroundSession()
-        let manager = TrustedLocationSyncManager(isEnabled: false, makeSession: { session })
-        manager.resumeBackgroundSessionAtLaunch(endDelay: 0.1)
-        manager.isEnabled = true
+    func testLaunchWithTrustedLocationsOnKeepsOneSessionUntilSwitchedOff() {
+        let factory = FakeSessionFactory()
+        let manager = TrustedLocationSyncManager(isEnabled: true, makeSession: factory.make)
+        manager.resumeBackgroundSessionAtLaunch(count: 3, endDelay: 0.1)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertEqual(session.invalidations, 0)
-        manager.stopLocationSync()
-        XCTAssertEqual(session.invalidations, 1, "switching off ends it")
-    }
-
-    func testSwitchingOffEndsTheSessionTakenOverAtLaunch() {
-        let session = FakeBackgroundSession()
-        let manager = TrustedLocationSyncManager(isEnabled: true, makeSession: { session })
-        manager.resumeBackgroundSessionAtLaunch()
-        XCTAssertEqual(session.invalidations, 0, "kept while Trusted Locations is on")
+        XCTAssertEqual(factory.made.map(\.invalidations), [0, 1, 1], "one kept while on")
         manager.setEnabled(false)
-        XCTAssertEqual(session.invalidations, 1, "switching off ends it")
+        XCTAssertEqual(factory.made.map(\.invalidations), [1, 1, 1], "switching off ends it")
+    }
+
+    func testSwitchedOffBeforeTheDelayEndsEachSessionOnce() {
+        let factory = FakeSessionFactory()
+        let manager = TrustedLocationSyncManager(isEnabled: true, makeSession: factory.make)
+        manager.resumeBackgroundSessionAtLaunch(count: 2, endDelay: 0.1)
+        manager.setEnabled(false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(factory.made.map(\.invalidations), [1, 1])
+    }
+}
+
+@MainActor
+private final class FakeSessionFactory {
+    private(set) var made: [FakeBackgroundSession] = []
+    func make() -> BackgroundActivitySession {
+        let session = FakeBackgroundSession()
+        made.append(session)
+        return session
     }
 }
 

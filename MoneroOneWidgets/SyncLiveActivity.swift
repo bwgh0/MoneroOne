@@ -114,10 +114,18 @@ struct SyncLiveActivity: Widget {
                         .foregroundColor(.brand)
                         .font(.caption)
                 } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .foregroundColor(.brand)
-                            .font(.caption2)
+                    // The folded iPhone Duo's island is narrower: when the
+                    // glyph and the percent do not both fit, keep the percent.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .foregroundColor(.brand)
+                                .font(.caption2)
+
+                            Text("\(Int(context.state.progress))%")
+                                .font(.caption.bold())
+                                .foregroundColor(.brand)
+                        }
 
                         Text("\(Int(context.state.progress))%")
                             .font(.caption.bold())

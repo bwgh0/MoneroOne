@@ -143,8 +143,13 @@ struct SyncLiveActivity: Widget {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .foregroundColor(.brand)
                 } else {
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    // The percent is the key fact. The minimal slot is about
+                    // 31 pt wide, so "88%" may shrink a little to fit.
+                    Text("\(Int(context.state.progress))%")
+                        .font(.caption2.bold())
                         .foregroundColor(.brand)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                 }
             }
         }

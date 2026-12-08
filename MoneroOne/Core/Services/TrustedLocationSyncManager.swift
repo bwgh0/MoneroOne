@@ -3,6 +3,13 @@ import CoreLocation
 import Combine
 import UIKit
 
+/// The part of `CLBackgroundActivitySession` used here; tests pass a fake.
+protocol BackgroundActivitySession: AnyObject {
+    func invalidate()
+}
+
+extension CLBackgroundActivitySession: BackgroundActivitySession {}
+
 /// Manages wallet sync within trusted location zones
 /// Uses geofenced locations to determine when sync is safe to run
 @MainActor
@@ -34,7 +41,11 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
     /// on. Without it, iOS suspended the app soon after it left the screen:
     /// the poll timer and the location updates stopped, and no sync ran
     /// until the user opened the app again. Created in the foreground.
-    private var backgroundSession: CLBackgroundActivitySession?
+    private var backgroundSession: BackgroundActivitySession?
+
+    /// The session object made at launch (`resumeBackgroundSessionAtLaunch`).
+    private var launchSession: BackgroundActivitySession?
+    private let makeSession: () -> BackgroundActivitySession
 
     /// One "sync end" line in the diagnostic log per background sync.
     private var backgroundSyncEndLogged = true
@@ -50,10 +61,37 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
     }
 
     private override init() {
+        makeSession = { CLBackgroundActivitySession() }
         super.init()
         isEnabled = UserDefaults.standard.bool(forKey: enabledKey)
         // Create a temporary manager just to check authorization status
         checkAuthorizationStatus()
+    }
+
+    /// For tests: no location manager, no saved setting.
+    init(isEnabled: Bool, makeSession: @escaping () -> BackgroundActivitySession) {
+        self.makeSession = makeSession
+        super.init()
+        self.isEnabled = isEnabled
+    }
+
+    /// Takes over the background session that the last run of the app left
+    /// running. Call it once, at launch, before any scene.
+    ///
+    /// iOS keeps a session active after the app stops running (an update,
+    /// a crash, a kill in the background). Apple's header: the next run must
+    /// make a session object at once to take it over. Before, the app made
+    /// its session only later, in the permission callback, so no object
+    /// held the old session and switching off could not end it. On the
+    /// iPhone Duo (1.1.1 (14)) the blue location indicator stayed after
+    /// Trusted Locations was switched off.
+    func resumeBackgroundSessionAtLaunch() {
+        let session = makeSession()
+        if isEnabled {
+            launchSession = session
+        } else {
+            session.invalidate()
+        }
     }
 
     /// Check the current authorization status without starting location updates
@@ -152,6 +190,8 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
         locationManager = nil
         backgroundSession?.invalidate()
         backgroundSession = nil
+        launchSession?.invalidate()
+        launchSession = nil
         isSyncing = false
         DiagnosticLog.shared.log("Trusted Locations: stopped")
     }
@@ -487,7 +527,7 @@ extension TrustedLocationSyncManager: CLLocationManagerDelegate {
                 // the poll timer and location updates keep the wallet
                 // synced. iOS needs it made in the foreground.
                 if backgroundSession == nil {
-                    backgroundSession = CLBackgroundActivitySession()
+                    backgroundSession = makeSession()
                 }
                 // Start timed polling for when stationary
                 startPollTimer()

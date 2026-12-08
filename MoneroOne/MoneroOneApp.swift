@@ -65,6 +65,11 @@ struct MoneroOneApp: App {
         // read (`ProtectedData`). On a normal launch they run here, at once.
         ProtectedData.shared.whenAvailable { late in
             UserDefaults.standard.set(true, forKey: ProtectedData.readableMarkerKey)
+            // Only at once: a session that an earlier run left running can
+            // be taken over only at the start of a run (Apple's header).
+            if !late {
+                TrustedLocationSyncManager.shared.resumeBackgroundSessionAtLaunch()
+            }
             // What's New: at every launch, before onboarding can create a
             // wallet. With no wallet list on disk (UserDefaults, deleted with the
             // app, unlike the Keychain) the newest notes count as seen, so a

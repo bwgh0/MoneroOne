@@ -1246,6 +1246,31 @@ final class TrustedLocationBackgroundSyncTests: XCTestCase {
         XCTAssertNil(M.liveActivityContent(for: .idle, hasDaemonConnection: true))
         XCTAssertNil(M.liveActivityContent(for: .error("Node unreachable"), hasDaemonConnection: false))
     }
+
+    // iPhone Duo, 1.1.1 (14): the blue location indicator stayed after
+    // Trusted Locations was switched off. A session that an earlier run
+    // left running was never taken over, so nothing could end it.
+
+    func testLaunchWithTrustedLocationsOffEndsALeftoverSessionAtOnce() {
+        let session = FakeBackgroundSession()
+        let manager = TrustedLocationSyncManager(isEnabled: false, makeSession: { session })
+        manager.resumeBackgroundSessionAtLaunch()
+        XCTAssertEqual(session.invalidations, 1)
+    }
+
+    func testSwitchingOffEndsTheSessionTakenOverAtLaunch() {
+        let session = FakeBackgroundSession()
+        let manager = TrustedLocationSyncManager(isEnabled: true, makeSession: { session })
+        manager.resumeBackgroundSessionAtLaunch()
+        XCTAssertEqual(session.invalidations, 0, "kept while Trusted Locations is on")
+        manager.setEnabled(false)
+        XCTAssertEqual(session.invalidations, 1, "switching off ends it")
+    }
+}
+
+private final class FakeBackgroundSession: BackgroundActivitySession {
+    private(set) var invalidations = 0
+    func invalidate() { invalidations += 1 }
 }
 
 // MARK: - Node Manager Regression Tests

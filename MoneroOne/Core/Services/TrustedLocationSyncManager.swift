@@ -79,18 +79,28 @@ class TrustedLocationSyncManager: NSObject, ObservableObject {
     /// running. Call it once, at launch, before any scene.
     ///
     /// iOS keeps a session active after the app stops running (an update,
-    /// a crash, a kill in the background). Apple's header: the next run must
-    /// make a session object at once to take it over. Before, the app made
-    /// its session only later, in the permission callback, so no object
-    /// held the old session and switching off could not end it. On the
-    /// iPhone Duo (1.1.1 (14)) the blue location indicator stayed after
-    /// Trusted Locations was switched off.
-    func resumeBackgroundSessionAtLaunch() {
-        let session = makeSession()
-        if isEnabled {
-            launchSession = session
-        } else {
+    /// a kill): locationd parks it, and the blue location indicator stays
+    /// with no app running. The next session object the app makes takes the
+    /// parked session over; ending that object ends it.
+    ///
+    /// While Trusted Locations is off, the object ends after `endDelay`.
+    /// Ended at once, it never reached locationd, and the parked session
+    /// stayed (simulator, locationd log).
+    func resumeBackgroundSessionAtLaunch(endDelay: TimeInterval = 2) {
+        // The pool: this runs in App.init, before the main run loop. There
+        // an autoreleased session object lived as long as the process, so
+        // invalidate() did not end its session (iPhone Duo, 1.1.1 (14): the
+        // indicator stayed after Trusted Locations was switched off).
+        autoreleasepool {
+            launchSession = makeSession()
+        }
+        guard !isEnabled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + endDelay) { [weak self] in
+            // Switched on in the meantime: stopLocationSync ends it later.
+            guard let self, !self.isEnabled, let session = self.launchSession else { return }
             session.invalidate()
+            self.launchSession = nil
+            DiagnosticLog.shared.log("Trusted Locations: off, launch session ended")
         }
     }
 

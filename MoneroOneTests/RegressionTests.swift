@@ -1251,11 +1251,25 @@ final class TrustedLocationBackgroundSyncTests: XCTestCase {
     // Trusted Locations was switched off. A session that an earlier run
     // left running was never taken over, so nothing could end it.
 
-    func testLaunchWithTrustedLocationsOffEndsALeftoverSessionAtOnce() {
+    func testLaunchWithTrustedLocationsOffEndsALeftoverSessionSoon() {
         let session = FakeBackgroundSession()
         let manager = TrustedLocationSyncManager(isEnabled: false, makeSession: { session })
-        manager.resumeBackgroundSessionAtLaunch()
-        XCTAssertEqual(session.invalidations, 1)
+        manager.resumeBackgroundSessionAtLaunch(endDelay: 0.1)
+        // Ended at once, the object never reached locationd.
+        XCTAssertEqual(session.invalidations, 0, "not at once")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(session.invalidations, 1, "ended after the delay")
+    }
+
+    func testSwitchedOnBeforeTheDelayKeepsTheLaunchSession() {
+        let session = FakeBackgroundSession()
+        let manager = TrustedLocationSyncManager(isEnabled: false, makeSession: { session })
+        manager.resumeBackgroundSessionAtLaunch(endDelay: 0.1)
+        manager.isEnabled = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(session.invalidations, 0)
+        manager.stopLocationSync()
+        XCTAssertEqual(session.invalidations, 1, "switching off ends it")
     }
 
     func testSwitchingOffEndsTheSessionTakenOverAtLaunch() {

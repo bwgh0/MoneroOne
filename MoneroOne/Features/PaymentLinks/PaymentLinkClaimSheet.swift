@@ -107,31 +107,42 @@ struct EnvelopeSessionContent: View {
     }
 
     var body: some View {
-        VStack(spacing: 24) {
-            // The envelope keeps its place from state to state (26 on a tall
-            // phone); a short phone gives it less.
-            Spacer()
-                .frame(minHeight: 16, maxHeight: 26)
+        // At least the sheet's height, so a tall phone keeps the actions at
+        // the bottom; a short screen (the folded iPhone Duo) scrolls to them.
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 24) {
+                    // The envelope keeps its place from state to state (26 on a tall
+                    // phone); a short phone gives it less.
+                    Spacer()
+                        .frame(minHeight: 16, maxHeight: 26)
 
-            hero
-                .frame(height: PaymentLinkEnvelopeHero.size.height)
+                    hero
+                        .frame(height: PaymentLinkEnvelopeHero.size.height)
 
-            VStack(spacing: 12) {
-                text
+                    VStack(spacing: 12) {
+                        text
+                    }
+                    .padding(.horizontal)
+                    .animation(.easeOut(duration: 0.3), value: session.phase)
+
+                    Spacer()
+
+                    actions
+                        .padding(.horizontal)
+                        .padding(.bottom)
+                        .opacity(restIsShown ? 1 : 0)
+                        .offset(y: restIsShown || reduceMotion ? 0 : 20)
+                        .animation(reduceMotion ? .easeInOut(duration: 0.35) : .easeOut(duration: 0.4).delay(0.1), value: restIsShown)
+                }
+                .padding()
+                // The full width too: a scroll view gives its content only
+                // the width it needs, so a state with no full-width row
+                // (Checking) would sit to the left.
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
-            .padding(.horizontal)
-            .animation(.easeOut(duration: 0.3), value: session.phase)
-
-            Spacer()
-
-            actions
-                .padding(.horizontal)
-                .padding(.bottom)
-                .opacity(restIsShown ? 1 : 0)
-                .offset(y: restIsShown || reduceMotion ? 0 : 20)
-                .animation(reduceMotion ? .easeInOut(duration: 0.35) : .easeOut(duration: 0.4).delay(0.1), value: restIsShown)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .padding()
         .navigationDestination(isPresented: $showWalletList) {
             ClaimWalletList(session: session, isOwn: isOwn)
         }

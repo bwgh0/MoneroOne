@@ -601,17 +601,21 @@ struct CMCPoint: Codable {
 
 // MARK: - Certificate Pinning
 
-/// Pins the monero.one TLS certificate to prevent MITM price manipulation.
+/// Pins the monero.one TLS chain to prevent MITM price manipulation.
 /// Hashes are SHA-256 of the SubjectPublicKeyInfo (SPKI) DER encoding.
-/// Regenerate with:
-///   openssl s_client -connect monero.one:443 -servername monero.one 2>/dev/null \
-///     | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der \
+/// monero.one uses an AWS ACM certificate. Each ACM renewal makes a new leaf
+/// key and can pick a different Amazon intermediate, so leaf and intermediate
+/// pins break at renewal (the 2026-12-15 renewal broke every price fetch).
+/// The Amazon Root CA 1 pin holds until that root expires in 2037.
+/// Regenerate: print the served chain with
+///   openssl s_client -connect monero.one:443 -servername monero.one -showcerts </dev/null
+/// then save each certificate to a file and hash it with
+///   openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin -outform der \
 ///     | openssl dgst -sha256 -binary | base64
 private class PriceCertPinningDelegate: NSObject, URLSessionDelegate {
-    // Leaf cert + intermediate CA for rotation tolerance
     static let pinnedSPKIHashes: Set<String> = [
-        "RR2KH1dazA/4qlmld7f1kMO4bdCrvpsEYr6yqKMWsn0=",  // monero.one leaf
-        "G9LNNAql897egYsabashkzUCTEJkWBzgoEtk8X/678c=",  // intermediate CA
+        "++MBgDH5WGvL9Bcn5Be30cRcL0f5O+NyoXuWtQdX1aI=",  // Amazon Root CA 1 (RSA 2048, expires 2037)
+        "5p7zGJbtITX07c5VyPb9w+AD4OPG7pBM7xPqf5hzNSA=",  // Amazon RSA 2048 S20 intermediate (current)
     ]
 
     // ASN.1 header for RSA 2048 SubjectPublicKeyInfo

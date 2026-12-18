@@ -491,31 +491,9 @@ struct SettingsView: View {
         }
 
         // Support the Developer Section
+        // The Donate XMR row is gone from iOS: App Review rejected 1.1.1 under
+        // guideline 3.1.1 (donations to the developer must use In-App Purchase).
         Section("Support the Developer") {
-            pageLink(.donate) {
-                HStack(spacing: 12) {
-                    Image(systemName: "heart.fill")
-                        .font(.body)
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [.pink, .brand, .yellow],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 28, height: 28)
-                        .background(Color(.secondarySystemBackground))
-                        .cornerRadius(6)
-
-                    Text("Donate XMR")
-                        .foregroundColor(.brand)
-                        .fontWeight(.medium)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Donate XMR")
-                .accessibilityHint("Support the developer with a Monero donation")
-            }
-
             Link(destination: URL(string: "https://apps.apple.com/app/id6757898541?action=write-review")!) {
                 SettingsRow(
                     icon: "star.fill",

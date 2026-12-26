@@ -160,6 +160,20 @@ enum WhatsNewNotes {
         ),
     ]
 
+    /// Releases that ship with no notes of their own: their build shows the
+    /// newest entry below them. The release gate (`WhatsNewReleaseGateTests`
+    /// and `scripts/check-whats-new.sh`) fails for any other version without
+    /// an entry. Keep one version per line: the script reads this list.
+    static let hotfixesWithoutNotes: [NotesVersion] = [
+        // The certificate pin hotfix.
+        NotesVersion(major: 1, minor: 1, patch: 1),
+    ]
+
+    /// True when `version` has its own entry or is a listed hotfix.
+    static func isReleasable(_ version: NotesVersion, entries: [WhatsNewEntry] = entries) -> Bool {
+        entries.contains { $0.version == version } || hotfixesWithoutNotes.contains(version)
+    }
+
     /// The newest entry whose version is at or below `version`.
     static func newest(in entries: [WhatsNewEntry], atOrBelow version: NotesVersion?) -> WhatsNewEntry? {
         guard let version else { return nil }

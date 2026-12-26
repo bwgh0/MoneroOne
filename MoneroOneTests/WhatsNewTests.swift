@@ -543,3 +543,27 @@ final class WhatsNewTests: XCTestCase {
         )
     }
 }
+
+/// The release gate: every version that ships has its own What's New entry,
+/// unless it is listed as a hotfix with no notes.
+/// `scripts/check-whats-new.sh` runs the same check from the source before
+/// a tag.
+final class WhatsNewReleaseGateTests: XCTestCase {
+
+    func testThisBuildsVersionHasWhatsNewNotes() throws {
+        let marketing = try XCTUnwrap(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+        let version = try XCTUnwrap(NotesVersion(marketing), "MARKETING_VERSION \(marketing) is not a version")
+        XCTAssertTrue(
+            WhatsNewNotes.isReleasable(version),
+            "MARKETING_VERSION \(marketing) has no What's New entry. Add one to WhatsNewNotes.entries, or list it in WhatsNewNotes.hotfixesWithoutNotes."
+        )
+    }
+
+    func testAVersionNeedsItsOwnEntryOrTheHotfixList() {
+        XCTAssertTrue(WhatsNewNotes.isReleasable(NotesVersion(major: 1, minor: 1)))
+        XCTAssertTrue(WhatsNewNotes.isReleasable(NotesVersion(major: 1, minor: 1, patch: 1)))
+        XCTAssertTrue(WhatsNewNotes.isReleasable(NotesVersion(major: 1, minor: 1, patch: 2)))
+        XCTAssertFalse(WhatsNewNotes.isReleasable(NotesVersion(major: 1, minor: 1, patch: 3)))
+        XCTAssertFalse(WhatsNewNotes.isReleasable(NotesVersion(major: 1, minor: 2)))
+    }
+}

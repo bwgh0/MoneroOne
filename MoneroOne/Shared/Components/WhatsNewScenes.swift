@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 // What's New feature rows (spec: _scratch/2026-10-24-whats-new-r2): the
@@ -50,6 +51,9 @@ struct WhatsNewScenePicture: View {
         case .contacts: ContactsScene()
         case .name: NameScene()
         case .seed: SeedScene()
+        case .tor: TorScene()
+        case .passphrase: PassphraseScene()
+        case .widgets: WidgetsScene()
         }
     }
 
@@ -59,7 +63,8 @@ struct WhatsNewScenePicture: View {
         case .transfer: 370
         case .link: LinkScene.width
         case .contacts: 320
-        case .name, .seed: 300
+        case .name, .seed, .tor, .passphrase: 300
+        case .widgets: WidgetsScene.width
         }
     }
 
@@ -1113,5 +1118,310 @@ enum SeedSceneWords {
         case "zh-Hans": ["幕", "树", "抬", "嘴", "胜"]
         default: ["tuesday", "gnome", "vexed", "sapling", "jaded"]
         }
+    }
+}
+
+// MARK: - Built-in Tor
+
+/// The Tor section of Sync Settings > Remote Node with Use Tor on and Tor
+/// connected: the switch with its line and the green status dot, then the
+/// section's footer.
+private struct TorScene: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: .constant(true)) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Use Tor")
+                    Text("Wallet sync, prices and name lookups go through Tor.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 8, height: 8)
+                        Text("Connected to Tor")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .scenePart(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            Text("Monero One runs Tor itself.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+        }
+    }
+}
+
+// MARK: - Seed passphrases
+
+/// `PassphraseSection` on Restore and Create, switched on: the switch, its
+/// footnote, and the passphrase field with a hidden sample passphrase and
+/// the eye. The field is drawn with `Text`: the real one is a UITextField,
+/// which grows with the system text size.
+private struct PassphraseScene: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Use a Passphrase", isOn: .constant(true))
+
+            Text("A passphrase makes a different wallet. You need both the words and the passphrase to restore it.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text(verbatim: String(repeating: "\u{2022}", count: 12))
+                    .font(.body)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "eye")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 4)
+            .frame(height: 54)
+            .scenePart(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+}
+
+// MARK: - Widgets
+
+/// Two medium widgets as on a Home Screen: the Price widget charting 1W
+/// with its range row (`PriceWidgetView.mediumView`), and the Balance
+/// widget with its amounts hidden by the eye (`BalanceWidgetView.mediumView`).
+/// Sample price, no balance.
+private struct WidgetsScene: View {
+    /// A medium widget on a 402 pt iPhone.
+    static let width: CGFloat = 338
+    static let height: CGFloat = 158
+
+    var body: some View {
+        VStack(spacing: 12) {
+            SceneWidget { ScenePriceWidget() }
+            SceneWidget { SceneBalanceWidget() }
+        }
+    }
+}
+
+/// A widget's tile: its 16 pt content margins on the part fill, with the
+/// widget corner.
+private struct SceneWidget<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(16)
+            .frame(width: WidgetsScene.width, height: WidgetsScene.height)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .scenePart(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
+/// Sample week of XMR prices for the Price widget picture: a rise with
+/// small swings, every two hours, ending at 455.
+enum WidgetsSceneSample {
+    static let ranges = ["24H", "1W", "1M", "1Y"]
+    static let selectedRange = "1W"
+
+    static let prices: [Double] = {
+        func wave(_ t: Double) -> Double { 4 * sin(t * 0.21) + 1.4 * sin(t * 0.83) }
+        let last = 83.0
+        return (0..<84).map { i in
+            let t = Double(i)
+            let rise: Double = 0.16 * (last - t)
+            return 455 - rise + wave(t) - wave(last)
+        }
+    }()
+
+    /// The change across the week, first sample to the last, in percent.
+    static var change: Double {
+        guard let first = prices.first, let last = prices.last, first > 0 else { return 0 }
+        return (last - first) / first * 100
+    }
+}
+
+/// `PriceWidgetView.mediumView` with the sample week.
+private struct ScenePriceWidget: View {
+    private let prices = WidgetsSceneSample.prices
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    SceneWidgetLogo(size: 24)
+                    Text(verbatim: "Monero")
+                        .font(.subheadline.weight(.semibold))
+                }
+
+                Spacer()
+
+                Text(verbatim: "$" + String(format: "%.2f", prices.last ?? 0))
+                    .font(.system(.title2, design: .monospaced).bold())
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+
+                changeBadge(WidgetsSceneSample.change)
+
+                HStack(spacing: 8) {
+                    highLow(systemImage: "arrow.up", color: .green, price: prices.max() ?? 0)
+                    highLow(systemImage: "arrow.down", color: .red, price: prices.min() ?? 0)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(spacing: 8) {
+                rangeRow
+                chart
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.trailing, -16)
+                    .padding(.bottom, -16)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var rangeRow: some View {
+        HStack(spacing: 0) {
+            ForEach(WidgetsSceneSample.ranges, id: \.self) { range in
+                let isSelected = range == WidgetsSceneSample.selectedRange
+                Text(verbatim: ChartRangeTitle.title(for: range))
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.brand : Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 24)
+            }
+        }
+    }
+
+    /// The widget chart's marks: a 2 pt brand line over a brand fill that
+    /// fades from 40% to 0.
+    private var chart: some View {
+        let domain = ChartYDomain.fitting(prices)
+        return Chart(Array(prices.enumerated()), id: \.offset) { index, price in
+            AreaMark(
+                x: .value("Time", index),
+                yStart: .value("Min", domain.lowerBound),
+                yEnd: .value("Value", price)
+            )
+            .foregroundStyle(LinearGradient(colors: [Color.brand.opacity(0.4), Color.brand.opacity(0)],
+                                            startPoint: .top, endPoint: .bottom))
+            .interpolationMethod(.linear)
+
+            LineMark(x: .value("Time", index), y: .value("Value", price))
+                .foregroundStyle(Color.brand)
+                .lineStyle(StrokeStyle(lineWidth: 2))
+                .interpolationMethod(.linear)
+        }
+        .chartYScale(domain: domain)
+        .chartXScale(domain: 0...(prices.count - 1))
+        .chartLegend(.hidden)
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+    }
+
+    private func changeBadge(_ change: Double) -> some View {
+        let isPositive = change >= 0
+        return HStack(spacing: 2) {
+            Image(systemName: isPositive ? "arrow.up" : "arrow.down")
+                .font(.system(size: 8, weight: .bold))
+            Text(verbatim: String(format: "%.2f%%", abs(change)))
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(isPositive ? Color.green.opacity(0.15) : Color.red.opacity(0.15))
+        .foregroundStyle(isPositive ? Color.green : Color.red)
+        .clipShape(Capsule())
+    }
+
+    private func highLow(systemImage: String, color: Color, price: Double) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: systemImage)
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(color)
+            Text(verbatim: "$" + String(format: "%.0f", price))
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// `BalanceWidgetView.mediumView` with the amounts hidden: dots in place of
+/// the XMR and fiat amounts, and the eye crossed out.
+private struct SceneBalanceWidget: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    SceneWidgetLogo(size: 26)
+                    Text(verbatim: "Monero One")
+                        .font(.subheadline.weight(.semibold))
+                }
+
+                Spacer()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(verbatim: "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}")
+                            .font(.system(.title2, design: .rounded).bold())
+                            .lineLimit(1)
+                        Image(systemName: "eye.slash")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                    }
+
+                    HStack(spacing: 4) {
+                        Text(verbatim: "XMR")
+                        Text(verbatim: "\u{2022}")
+                        Text(verbatim: "\u{2022}\u{2022}\u{2022}\u{2022}")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: WidgetData.SyncStatus.synced.iconName)
+                    Text(verbatim: WidgetData.SyncStatus.synced.displayText)
+                }
+                .font(.caption2)
+                .foregroundStyle(.green)
+
+                Spacer()
+
+                Text("Updated", comment: "What's New picture: the Balance widget's time of its last update follows")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                Text(verbatim: Duration.seconds(120).formatted(.units(allowed: [.minutes], width: .abbreviated)))
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The widgets' Monero logo, drawn as they draw it.
+private struct SceneWidgetLogo: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image("MoneroSymbol")
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .scaleEffect(1.15)
+            .clipShape(Circle())
     }
 }

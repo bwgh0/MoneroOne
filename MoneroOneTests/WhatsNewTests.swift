@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import MoneroOne
 
@@ -232,6 +233,26 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(notes?.highlights.map(\.systemImage), ["link", "arrow.left.arrow.right", "person.crop.circle", "at", "key.fill"])
         XCTAssertEqual(notes?.highlights.map(\.scene), [.link, .transfer, .contacts, .name, .seed])
         XCTAssertEqual(notes?.improvements.count, 10)
+        // The 1.1.1 hotfix shows the 1.1 notes.
+        XCTAssertEqual(WhatsNewNotes.newest(in: WhatsNewNotes.entries, atOrBelow: NotesVersion("1.1.1"))?.version, NotesVersion(major: 1, minor: 1))
+    }
+
+    func testTheShippedNotesHaveThe112Entry() {
+        let notes = WhatsNewNotes.newest(in: WhatsNewNotes.entries, atOrBelow: NotesVersion("1.1.2"))
+        XCTAssertEqual(notes?.version, NotesVersion(major: 1, minor: 1, patch: 2))
+        XCTAssertEqual(notes?.highlights.map(\.scene), [.tor, .passphrase, .widgets])
+        XCTAssertEqual(notes?.improvements.count, 7)
+    }
+
+    func testEveryHighlightHasADistinctSymbolThatExists() {
+        for entry in WhatsNewNotes.entries {
+            let symbols = entry.highlights.map(\.systemImage)
+            // The sheet's rows use the symbol as their identity.
+            XCTAssertEqual(Set(symbols).count, symbols.count, "\(entry.version)")
+            for symbol in symbols {
+                XCTAssertNotNil(UIImage(systemName: symbol), symbol)
+            }
+        }
     }
 
     // MARK: - Feature cards (Flighty layout)

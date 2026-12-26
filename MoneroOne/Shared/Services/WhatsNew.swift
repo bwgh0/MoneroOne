@@ -50,6 +50,9 @@ enum WhatsNewScene: Equatable {
     case contacts
     case name
     case seed
+    case tor
+    case passphrase
+    case widgets
 }
 
 /// The notes of one big update. They ship in the app: no network call.
@@ -120,6 +123,38 @@ enum WhatsNewNotes {
                 "Face ID now turns on for Trezor and view-only wallets.",
                 "Your history shows as soon as a wallet opens, even on a slow node.",
                 "Fixed a slow first sync for new wallets with some region settings.",
+                "General stability improvements and bug fixes.",
+            ]
+        ),
+        WhatsNewEntry(
+            version: NotesVersion(major: 1, minor: 1, patch: 2),
+            highlights: [
+                .init(
+                    systemImage: "network",
+                    scene: .tor,
+                    title: "Built-in Tor",
+                    detail: "Turn on Use Tor in Sync Settings > Remote Node. The app runs Tor itself, so you no longer need a separate Tor app."
+                ),
+                .init(
+                    systemImage: "lock.fill",
+                    scene: .passphrase,
+                    title: "Seed passphrases",
+                    detail: "Create or restore a wallet that also needs a passphrase. Turn on Use a Passphrase."
+                ),
+                .init(
+                    systemImage: "square.grid.2x2",
+                    scene: .widgets,
+                    title: "Widgets",
+                    detail: "Pick 24H, 1W, 1M or 1Y, and tap the eye to hide your balance."
+                ),
+            ],
+            improvements: [
+                "Widgets refresh in the background, and their chart matches the app.",
+                "Send tells you why part of your balance cannot be sent yet.",
+                "Trezor restore with no wallet date scans from the start of Trezor Monero support.",
+                "Reset Sync Data now works on view-only wallets.",
+                "Updated to Monero 0.18.5.4.",
+                "If Face ID fails when you send, the app asks for your Monero One PIN, not your iPhone passcode.",
                 "General stability improvements and bug fixes.",
             ]
         ),

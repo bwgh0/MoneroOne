@@ -179,10 +179,35 @@ final class WhatsNewTests: XCTestCase {
     func testVersionsCompareAsNumbers() {
         XCTAssertGreaterThan(NotesVersion(major: 1, minor: 10), NotesVersion(major: 1, minor: 9))
         XCTAssertGreaterThan(NotesVersion(major: 2, minor: 0), NotesVersion(major: 1, minor: 12))
-        XCTAssertEqual(NotesVersion("1.10.2"), NotesVersion(major: 1, minor: 10))
+        XCTAssertEqual(NotesVersion("1.10.2"), NotesVersion(major: 1, minor: 10, patch: 2))
         XCTAssertEqual(NotesVersion("1.1"), NotesVersion(major: 1, minor: 1))
         XCTAssertNil(NotesVersion("1"))
         XCTAssertNil(NotesVersion("one.two"))
+    }
+
+    func testThePatchNumberCounts() {
+        // "1.1" (stored by older builds) and "1.1.0" are the same version.
+        XCTAssertEqual(NotesVersion("1.1"), NotesVersion("1.1.0"))
+        XCTAssertEqual(NotesVersion("1.1.0")?.description, "1.1")
+        XCTAssertEqual(NotesVersion("1.1.2"), NotesVersion(major: 1, minor: 1, patch: 2))
+        XCTAssertEqual(NotesVersion("1.1.2")?.description, "1.1.2")
+        XCTAssertGreaterThan(NotesVersion(major: 1, minor: 1, patch: 2), NotesVersion(major: 1, minor: 1))
+        XCTAssertGreaterThan(NotesVersion(major: 1, minor: 1, patch: 10), NotesVersion(major: 1, minor: 1, patch: 9))
+        XCTAssertLessThan(NotesVersion(major: 1, minor: 1, patch: 9), NotesVersion(major: 1, minor: 2))
+        XCTAssertNil(NotesVersion("1.1.x"))
+    }
+
+    func testSomeoneWhoSawThe11NotesSeesThe112NotesOnce() {
+        let entries = [entry(1, 1), WhatsNewEntry(version: NotesVersion(major: 1, minor: 1, patch: 2), highlights: [], improvements: [])]
+        // An older build stored "1.1" when the person saw the 1.1 notes.
+        defaults.set("1.1", forKey: WhatsNewGate.lastSeenKey)
+        let g = gate(app: "1.1.2", entries: entries)
+        g.launchCheck(hadWalletFiles: true)
+        let shown = try! XCTUnwrap(g.bannerEntry(now: start))
+        XCTAssertEqual(shown.version, NotesVersion(major: 1, minor: 1, patch: 2))
+        g.markSeen(shown)
+        XCTAssertEqual(defaults.string(forKey: WhatsNewGate.lastSeenKey), "1.1.2")
+        XCTAssertNil(gate(app: "1.1.2", entries: entries).bannerEntry(now: start))
     }
 
     func testNewestEntryAtOrBelowTheAppVersion() {

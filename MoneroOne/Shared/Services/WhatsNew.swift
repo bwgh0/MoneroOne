@@ -1,33 +1,44 @@
 import SwiftUI
 
-/// A major.minor app version. It compares as numbers, so 1.10 is after 1.9.
+/// A major.minor.patch app version. It compares as numbers, so 1.10 is
+/// after 1.9, and 1.1.2 is after 1.1.
 struct NotesVersion: Comparable, Hashable, CustomStringConvertible {
     let major: Int
     let minor: Int
+    let patch: Int
 
-    init(major: Int, minor: Int) {
+    init(major: Int, minor: Int, patch: Int = 0) {
         self.major = major
         self.minor = minor
+        self.patch = patch
     }
 
-    /// Reads "1.1", "1.1.0" or "1.10.2" as major.minor. Nil without two
-    /// leading numbers.
+    /// Reads "1.1.2" as 1.1.2, and "1.1" or "1.1.0" as 1.1.0 (older builds
+    /// stored "1.1"). Nil without two leading numbers, or with a third part
+    /// that is not a number.
     init?(_ string: String) {
         let parts = string.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1]) else { return nil }
-        self.init(major: major, minor: minor)
+        var patch = 0
+        if parts.count >= 3 {
+            guard let number = Int(parts[2]) else { return nil }
+            patch = number
+        }
+        self.init(major: major, minor: minor, patch: patch)
     }
 
-    /// This build's CFBundleShortVersionString as major.minor.
+    /// This build's CFBundleShortVersionString.
     static var app: NotesVersion? {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).flatMap(NotesVersion.init)
     }
 
     static func < (lhs: NotesVersion, rhs: NotesVersion) -> Bool {
-        (lhs.major, lhs.minor) < (rhs.major, rhs.minor)
+        (lhs.major, lhs.minor, lhs.patch) < (rhs.major, rhs.minor, rhs.patch)
     }
 
-    var description: String { "\(major).\(minor)" }
+    /// "1.1" with patch 0, so the values older builds stored still match;
+    /// "1.1.2" otherwise.
+    var description: String { patch == 0 ? "\(major).\(minor)" : "\(major).\(minor).\(patch)" }
 }
 
 /// The picture at the top of a What's New card: the app's own views with

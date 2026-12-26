@@ -41,7 +41,7 @@ def load_env():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                os.environ.setdefault(k, v)
+                os.environ.setdefault(k.strip(), v.strip().strip("'\""))
 
 
 def token():

@@ -20411,6 +20411,101 @@
         }
       }
     },
+    "Built-in Tor" : {
+      "comment" : "What's New highlight title.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor integriert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor integrado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor intégré"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor integrato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor を内蔵"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor 내장"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ingebouwde Tor"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wbudowany Tor"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor integrado"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tor integrat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Встроенный Tor"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerleşik Tor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вбудований Tor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内置 Tor"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內建 Tor"
+          }
+        }
+      }
+    },
     "Camera input not supported" : {
       "localizations" : {
         "de" : {
@@ -31337,6 +31432,101 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "建立新錢包"
+          }
+        }
+      }
+    },
+    "Create or restore a wallet that also needs a passphrase. Turn on Use a Passphrase." : {
+      "comment" : "What's New highlight text. Use a Passphrase is the switch on Create and Restore; use its translation.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstelle eine Wallet, die zusätzlich eine Passphrase braucht, oder stelle sie wieder her. Aktiviere „Passphrase verwenden“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea o restaura una cartera que también necesita una frase de contraseña. Activa Usar una frase de contraseña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Créez ou restaurez un portefeuille qui demande aussi une phrase secrète. Activez Utiliser une phrase secrète."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crea o ripristina un portafoglio che richiede anche una passphrase. Attiva Usa una passphrase."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスフレーズも必要なウォレットを作成または復元できます。「パスフレーズを使用」をオンにします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호 문구도 필요한 지갑을 만들거나 복원하세요. 암호 문구 사용을 켜세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maak of herstel een portemonnee die ook een wachtzin nodig heeft. Zet Een wachtzin gebruiken aan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utwórz lub przywróć portfel, który wymaga też frazy hasłowej. Włącz Użyj frazy hasłowej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crie ou restaure uma carteira que também precisa de uma frase secreta. Ative Usar uma frase secreta."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creează sau restaurează un portofel care are nevoie și de o frază-parolă. Activează Folosește o frază-parolă."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создайте или восстановите кошелёк, которому нужна ещё и парольная фраза. Включите «Использовать парольную фразу»."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola ifadesi de gerektiren bir cüzdan oluşturun veya geri yükleyin. Parola ifadesi kullan seçeneğini açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Створіть або відновіть гаманець, якому потрібна ще й парольна фраза. Увімкніть «Використовувати парольну фразу»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建或恢复还需要密码短语的钱包。打开“使用密码短语”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建立或回復還需要密碼短語的錢包。開啟「使用密碼短語」。"
           }
         }
       }
@@ -49906,6 +50096,101 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "閒置"
+          }
+        }
+      }
+    },
+    "If Face ID fails when you send, the app asks for your Monero One PIN, not your iPhone passcode." : {
+      "comment" : "What's New bullet.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn Face ID beim Senden fehlschlägt, fragt die App nach deiner Monero-One-PIN, nicht nach deinem iPhone-Code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si Face ID falla al enviar, la app te pide el PIN de Monero One, no el código del iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si Face ID échoue lors d’un envoi, l’app demande votre code PIN Monero One, et non le code de votre iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se Face ID non riesce durante un invio, l’app chiede il PIN di Monero One, non il codice dell’iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送金時に Face ID が失敗した場合、iPhone のパスコードではなく Monero One の PIN を求めます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보낼 때 Face ID가 실패하면 앱이 iPhone 암호가 아닌 Monero One PIN을 요청합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Face ID mislukt bij verzenden, vraagt de app om je Monero One-PIN, niet om je iPhone-toegangscode."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeśli Face ID zawiedzie przy wysyłaniu, aplikacja poprosi o PIN Monero One, a nie o kod iPhone’a."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se o Face ID falhar ao enviar, o app pede o PIN do Monero One, não o código do iPhone."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dacă Face ID eșuează când trimiți, aplicația îți cere PIN-ul Monero One, nu codul iPhone-ului."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если Face ID не сработает при отправке, приложение запросит PIN-код Monero One, а не код-пароль iPhone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gönderirken Face ID başarısız olursa uygulama iPhone parolanızı değil, Monero One PIN'inizi ister."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо Face ID не спрацює під час надсилання, програма попросить PIN-код Monero One, а не код-пароль iPhone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果发送时面容 ID 失败，App 会要求输入 Monero One PIN 码，而不是 iPhone 密码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果傳送時 Face ID 失敗，App 會要求輸入 Monero One PIN 碼，而不是 iPhone 密碼。"
           }
         }
       }
@@ -69839,6 +70124,101 @@
         }
       }
     },
+    "Pick 24H, 1W, 1M or 1Y, and tap the eye to hide your balance." : {
+      "comment" : "What's New highlight text. 24H, 1W, 1M and 1Y are the chart range buttons; use their translations. The eye is a button on the Balance widget.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle 24 Std., 1 W, 1 M oder 1 J und tippe auf das Auge, um dein Guthaben auszublenden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige 24 h, 1 S, 1 M o 1 A, y toca el ojo para ocultar tu saldo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez 24 h, 1 S, 1 M ou 1 A, et touchez l’œil pour masquer votre solde."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli 24h, 1S, 1M o 1A e tocca l’occhio per nascondere il saldo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24時間、1週、1か月、1年から選べます。目のアイコンをタップすると残高が隠れます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24시간, 1주, 1개월 또는 1년을 고르고, 눈 아이콘을 탭하면 잔액이 가려집니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kies 24u, 1W, 1M of 1J en tik op het oog om je saldo te verbergen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz 24 h, 1 T, 1 M lub 1 R i stuknij oko, aby ukryć saldo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha 24h, 1S, 1M ou 1A e toque no olho para ocultar seu saldo."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alege 24 h, 1 S, 1 L sau 1 A și atinge ochiul ca să ascunzi soldul."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите 24 ч, 1 нед, 1 мес или 1 г и коснитесь значка глаза, чтобы скрыть баланс."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24S, 1H, 1A veya 1Y'yi seçin ve bakiyenizi gizlemek için göze dokunun."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть 24 год, 1 тиж, 1 міс або 1 р і торкніться значка ока, щоб сховати баланс."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可选择 24小时、1周、1个月或 1年，轻点眼睛图标即可隐藏余额。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可選擇 24小時、1週、1個月或 1年，點一下眼睛圖示即可隱藏餘額。"
+          }
+        }
+      }
+    },
     "PIN Length" : {
       "localizations" : {
         "de" : {
@@ -82399,6 +82779,101 @@
         }
       }
     },
+    "Reset Sync Data now works on view-only wallets." : {
+      "comment" : "What's New bullet. Reset Sync Data is a Settings row; use its translation.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Sync-Daten zurücksetzen“ funktioniert jetzt auch bei View-Only-Wallets."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer datos de sincronización ahora funciona en carteras de solo visualización."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réinitialiser la synchronisation fonctionne désormais avec les portefeuilles d’audit."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reimposta dati di sincronizzazione ora funziona anche con i portafogli solo visualizzazione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「同期データをリセット」が閲覧専用ウォレットでも使えるようになりました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이제 보기 전용 지갑에서도 동기화 데이터 재설정이 작동합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stel synchronisatie opnieuw in werkt nu ook voor alleen-lezen portemonnees."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetuj dane synchronizacji działa teraz w portfelach tylko do podglądu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redefinir Dados de Sincronização agora funciona em carteiras somente leitura."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetează datele de sincronizare funcționează acum și pentru portofelele de citire."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Сбросить данные синхронизации» теперь работает в кошельках только для просмотра."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eşzamanlama Verilerini Sıfırla artık yalnızca görüntüleme cüzdanlarında da çalışıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Скинути дані синхронізації» тепер працює в гаманцях лише для перегляду."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“重置同步数据”现在也适用于只读钱包。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「重置同步資料」現在也適用於唯讀錢包。"
+          }
+        }
+      }
+    },
     "Reset Sync Data?" : {
       "localizations" : {
         "de" : {
@@ -84846,6 +85321,196 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存你付款的對象。在「傳送」中點一下聯絡人圖像。"
+          }
+        }
+      }
+    },
+    "Seed passphrases" : {
+      "comment" : "What's New highlight title. A passphrase that a seed phrase needs in addition to its words.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passphrasen für die Seed-Phrase"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frases de contraseña para la semilla"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phrases secrètes"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passphrase per la frase seed"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シードのパスフレーズ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시드 암호 문구"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wachtzinnen voor je seed"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frazy hasłowe do seeda"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frases secretas para a semente"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fraze-parolă pentru seed"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Парольные фразы для сида"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurtarma ifadesi için parola ifadeleri"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Парольні фрази для сіда"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "助记词密码短语"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "助記詞密碼短語"
+          }
+        }
+      }
+    },
+    "Send tells you why part of your balance cannot be sent yet." : {
+      "comment" : "What's New bullet. Send is the Send button; use its translation.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Senden“ zeigt dir, warum ein Teil deines Guthabens noch nicht gesendet werden kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar te indica por qué parte de tu saldo aún no se puede enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer vous indique pourquoi une partie de votre solde ne peut pas encore être envoyée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia ti dice perché una parte del saldo non si può ancora inviare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「送金」で、残高の一部をまだ送金できない理由が表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보내기에서 잔액 일부를 아직 보낼 수 없는 이유를 알려줍니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verzend vertelt je waarom een deel van je saldo nog niet kan worden verzonden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyślij pokazuje, dlaczego części salda nie można jeszcze wysłać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar mostra por que parte do seu saldo ainda não pode ser enviada."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trimite îți spune de ce o parte din sold nu poate fi trimisă încă."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Отправить» объясняет, почему часть баланса пока нельзя отправить."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gönder, bakiyenizin bir kısmının neden henüz gönderilemediğini söyler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Надіслати» пояснює, чому частину балансу ще не можна надіслати."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“发送”会告诉你为什么部分余额暂时无法发送。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「傳送」會告訴你為什麼部分餘額暫時無法傳送。"
           }
         }
       }
@@ -106803,6 +107468,101 @@
         }
       }
     },
+    "Trezor restore with no wallet date scans from the start of Trezor Monero support." : {
+      "comment" : "What's New bullet.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Trezor-Wiederherstellung ohne Wallet-Datum durchsucht die Blockchain ab dem Start der Monero-Unterstützung von Trezor."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al restaurar un Trezor sin fecha de cartera, se escanea desde el inicio del soporte de Monero en Trezor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La restauration d’un Trezor sans date de portefeuille analyse depuis le début de la prise en charge de Monero par Trezor."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il ripristino da Trezor senza data del portafoglio esegue la scansione dall’inizio del supporto Monero di Trezor."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウォレットの日付なしで Trezor から復元すると、Trezor が Monero に対応した時点からスキャンします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지갑 날짜 없이 Trezor를 복원하면 Trezor가 Monero를 지원하기 시작한 시점부터 스캔합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een Trezor-herstel zonder portemonneedatum scant vanaf het begin van de Monero-ondersteuning van Trezor."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przywracanie z Trezora bez daty portfela skanuje od początku obsługi Monero w Trezorze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A restauração do Trezor sem data da carteira verifica desde o início do suporte do Trezor ao Monero."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurarea Trezor fără data portofelului scanează de la începutul suportului Trezor pentru Monero."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Восстановление Trezor без даты кошелька сканирует с момента появления поддержки Monero в Trezor."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cüzdan tarihi olmadan Trezor geri yüklemesi, Trezor'un Monero desteğinin başladığı yerden tarar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відновлення Trezor без дати гаманця сканує з початку підтримки Monero у Trezor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未填写钱包日期的 Trezor 恢复会从 Trezor 开始支持 Monero 时开始扫描。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未填寫錢包日期的 Trezor 回復會從 Trezor 開始支援 Monero 時開始掃描。"
+          }
+        }
+      }
+    },
     "Triggered %lldm ago" : {
       "localizations" : {
         "de" : {
@@ -107744,6 +108504,101 @@
         }
       }
     },
+    "Turn on Use Tor in Sync Settings > Remote Node. The app runs Tor itself, so you no longer need a separate Tor app." : {
+      "comment" : "What's New highlight text. Use Tor is a switch; Sync Settings and Remote Node are screens in Settings. Use their translations.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere „Tor verwenden“ unter Sync-Einstellungen > Remote-Node. Die App betreibt Tor selbst, du brauchst also keine separate Tor-App mehr."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa Usar Tor en Ajustes de sincronización > Nodo remoto. La app ejecuta Tor por sí misma, así que ya no necesitas otra app de Tor."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez Utiliser Tor dans Réglages de synchronisation > Nœud distant. L’app exécute Tor elle-même, vous n’avez donc plus besoin d’une app Tor séparée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva Usa Tor in Sincronizzazione > Nodo remoto. L’app esegue Tor da sola, quindi non ti serve più un’app Tor separata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期設定 > リモートノードで「Torを使用」をオンにします。App が Tor を自分で実行するので、別の Tor App は不要になりました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화 설정 > 원격 노드에서 Tor 사용을 켜세요. 앱이 Tor를 직접 실행하므로 별도의 Tor 앱이 더 이상 필요 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zet Tor gebruiken aan in Synchronisatie-instellingen > Externe node. De app draait Tor zelf, dus je hebt geen aparte Tor-app meer nodig."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącz Używaj sieci Tor w Ustawienia synchronizacji > Zdalny węzeł. Aplikacja sama uruchamia Tor, więc nie potrzebujesz już osobnej aplikacji Tor."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ative Usar Tor em Ajustes de Sincronização > Nó Remoto. O app executa o Tor por conta própria, então você não precisa mais de um app Tor separado."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activează Folosește Tor în Configurări sincronizare > Nod la distanță. Aplicația rulează singură Tor, deci nu mai ai nevoie de o aplicație Tor separată."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включите «Использовать Tor» в разделе «Настройки синхронизации» > «Удалённый узел». Приложение само запускает Tor, поэтому отдельное приложение Tor больше не нужно."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eşzamanlama Ayarları > Uzak Düğüm'de Tor kullan seçeneğini açın. Uygulama Tor'u kendisi çalıştırır, bu yüzden artık ayrı bir Tor uygulamasına gerek yok."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкніть «Використовувати Tor» у розділі «Параметри синхронізації» > «Віддалений вузол». Програма сама запускає Tor, тож окрема програма Tor більше не потрібна."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“同步设置”>“远程节点”中打开“使用 Tor”。App 会自行运行 Tor，因此你不再需要单独的 Tor App。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「同步設定」>「遠端節點」中開啟「使用 Tor」。App 會自行執行 Tor，因此你不再需要另外安裝 Tor App。"
+          }
+        }
+      }
+    },
     "Type" : {
       "localizations" : {
         "de" : {
@@ -107928,6 +108783,196 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸入 Trezor 螢幕上顯示的 6 位數代碼。"
+          }
+        }
+      }
+    },
+    "Updated" : {
+      "comment" : "What's New picture: the Balance widget's time of its last update follows",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mis à jour"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiornato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新済み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트됨"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bijgewerkt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaktualizowano"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualizado"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновлено"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Güncellendi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оновлено"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新"
+          }
+        }
+      }
+    },
+    "Updated to Monero 0.18.5.4." : {
+      "comment" : "What's New bullet.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf Monero 0.18.5.4 aktualisiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizado a Monero 0.18.5.4."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mise à jour vers Monero 0.18.5.4."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiornato a Monero 0.18.5.4."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monero 0.18.5.4 にアップデートしました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monero 0.18.5.4로 업데이트했습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bijgewerkt naar Monero 0.18.5.4."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaktualizowano do Monero 0.18.5.4."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualizado para o Monero 0.18.5.4."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualizat la Monero 0.18.5.4."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновлено до Monero 0.18.5.4."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monero 0.18.5.4'e güncellendi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оновлено до Monero 0.18.5.4."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新到 Monero 0.18.5.4。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新至 Monero 0.18.5.4。"
           }
         }
       }
@@ -116133,6 +117178,196 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "小工具"
+          }
+        }
+      }
+    },
+    "Widgets" : {
+      "comment" : "What's New highlight title: the app's Home Screen widgets.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widget"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウィジェット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위젯"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widżety"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgeturi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виджеты"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widget'lar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Віджети"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小组件"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小工具"
+          }
+        }
+      }
+    },
+    "Widgets refresh in the background, and their chart matches the app." : {
+      "comment" : "What's New bullet.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets aktualisieren sich im Hintergrund, und ihr Diagramm stimmt mit der App überein."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los widgets se actualizan en segundo plano y su gráfico coincide con el de la app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les widgets s’actualisent en arrière-plan, et leur graphique correspond à celui de l’app."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I widget si aggiornano in background e il loro grafico corrisponde a quello dell’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウィジェットはバックグラウンドで更新され、チャートは App と同じになりました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위젯이 백그라운드에서 새로 고쳐지고, 차트가 앱과 일치합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgets vernieuwen op de achtergrond en hun grafiek komt overeen met de app."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widżety odświeżają się w tle, a ich wykres zgadza się z aplikacją."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os widgets são atualizados em segundo plano, e o gráfico deles é igual ao do app."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widgeturile se actualizează în fundal, iar graficul lor este la fel ca în aplicație."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виджеты обновляются в фоне, а их график совпадает с графиком в приложении."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Widget'lar arka planda yenilenir ve grafikleri uygulamadakiyle aynıdır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Віджети оновлюються у фоні, а їхній графік збігається з графіком у програмі."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小组件会在后台刷新，其图表与 App 中一致。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "小工具會在背景重新整理，其圖表與 App 中一致。"
           }
         }
       }
